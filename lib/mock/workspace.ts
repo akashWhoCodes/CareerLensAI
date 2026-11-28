@@ -1,13 +1,12 @@
 import { getAnswer } from "./answers";
 import { fixtures, getFixture } from "./fixtures";
 import type { Conversation, Preview, SourceKind, SourceVersion, Turn } from "./types";
+import type { ApiResult, SendTurnRequest, UploadSourceRequest } from "../api-contracts";
 
 export const MAX_PDF_SIZE = 10 * 1024 * 1024;
 export const MAX_QUESTION_LENGTH = 1500;
 
 type SourceEntry = { source: SourceVersion; file?: File; url?: string; processing?: boolean };
-type Result<T> = { value: T; error?: never } | { value?: never; error: string };
-
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
 export class MockWorkspace {
@@ -40,7 +39,7 @@ export class MockWorkspace {
     }));
   }
 
-  async addFile(kind: SourceKind, file: File, replace: boolean): Promise<Result<SourceVersion>> {
+  async addFile({ kind, file, replaceActiveResume }: UploadSourceRequest): Promise<ApiResult<SourceVersion>> {
     if (!/\.pdf$/i.test(file.name) || (file.type && file.type !== "application/pdf")) {
       return { error: "Choose a PDF file with a .pdf extension." };
     }
@@ -57,7 +56,7 @@ export class MockWorkspace {
       if (resumes.some(({ status }) => status !== "ready")) {
         return { error: "Retry or remove the pending resume before adding another." };
       }
-      if (resumes.length && !replace) return { error: "Confirm replacing the active resume before continuing." };
+      if (resumes.length && !replaceActiveResume) return { error: "Confirm replacing the active resume before continuing." };
     }
 
     return {
@@ -119,7 +118,7 @@ export class MockWorkspace {
 
   createConversation(): Conversation {
     const conversation: Conversation = {
-      id: `chat-${++this.nextId}`, title: "New conversation", turns: [], sourceIds: [],
+      id: `chat-${++this.nextId}`, title: "New conversation", turns: [],
     };
     this.conversations.set(conversation.id, conversation);
     return conversation;
@@ -133,35 +132,52 @@ export class MockWorkspace {
     return this.conversations.get(id);
   }
 
-  async sendTurn(id: string, question: string, selectedIds: readonly string[], fail: boolean): Promise<Result<Conversation>> {
+  async sendTurn(id: string, request: SendTurnRequest, fail: boolean): Promise<ApiResult<Conversation>> {
     const conversation = this.readConversation(id);
-    const text = question.trim();
+    const text = request.question.trim();
     if (!conversation || !text || text.length > MAX_QUESTION_LENGTH) {
       return { error: "Enter a question between 1 and 1,500 characters." };
     }
-    const sourceIds = conversation.turns.length ? conversation.sourceIds : [...new Set(selectedIds)];
+    const jobIds = [...new Set(request.jobDescriptionSourceVersionIds)];
+    const activeResume = this.listSources().find(({ kind, listed, status }) =>
+      kind === "resume" && listed && status === "ready");
+    if (!activeResume) return { error: "Add and wait for a ready active resume before sending a message." };
+    if (request.resumeSourceVersionId !== activeResume.id) {
+      return { error: "Use the active ready resume for this message." };
+    }
+    const listedReadyJob = (id: string) => {
+      const source = this.sources.get(id)?.source;
+      return source?.kind === "job" && source.listed && source.status === "ready";
+    };
+    if (jobIds.some((id) => !listedReadyJob(id))) {
+      return { error: "One or more selected job descriptions are unavailable. Choose ready sources and try again." };
+    }
+    const sourceIds = [activeResume.id, ...jobIds];
     const sources = sourceIds.flatMap((sourceId) => {
       const source = this.sources.get(sourceId)?.source;
       return source?.status === "ready" ? [source] : [];
     });
-    if (!sources.length || sources.length !== sourceIds.length) {
-      return { error: "One or more sources are unavailable. Start a new chat with ready sources." };
+    const resume = sources.find(({ kind }) => kind === "resume");
+    if (!resume || resume.id !== request.resumeSourceVersionId) {
+      return { error: "Add and wait for a ready active resume before sending a message." };
+    }
+    if (sources.length !== sourceIds.length) {
+      return { error: "One or more source versions are unavailable. Review Sources and try again." };
     }
 
     await wait(650);
     if (fail) return { error: "Couldn’t send your question. Your draft is still here." };
     if (sourceIds.some((sourceId) => this.sources.get(sourceId)?.source.status !== "ready")) {
-      return { error: "One or more sources are unavailable. Start a new chat with ready sources." };
+      return { error: "One or more sources became unavailable. Review Sources and try again." };
     }
 
-    const turn: Turn = { question: text, answer: getAnswer(text, sources) };
+    const turn: Turn = { question: text, answer: getAnswer(text, sources), sourceVersionIds: sourceIds };
     const firstTitle = /^assess my fit$/i.test(text) && turn.answer.kind === "fit"
       ? `Assess my fit for ${turn.answer.heading.replace("Fit for ", "")}`
       : text;
     const updated = {
       ...conversation,
       title: conversation.turns.length ? conversation.title : firstTitle,
-      sourceIds,
       turns: [...conversation.turns, turn],
     };
     this.conversations.set(id, updated);

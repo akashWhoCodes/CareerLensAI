@@ -43,11 +43,12 @@ export type Answer =
 export interface Turn {
   question: string;
   answer: Answer;
+  /** Immutable document-version IDs used to produce this answer. */
+  readonly sourceVersionIds: readonly string[];
 }
 
 export interface Conversation {
   readonly id: string;
   readonly title: string;
-  readonly sourceIds: readonly string[];
   readonly turns: readonly Turn[];
 }

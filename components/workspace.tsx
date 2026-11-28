@@ -7,6 +7,7 @@ import {
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { MAX_QUESTION_LENGTH, MockWorkspace } from "@/lib/mock/workspace";
 import type { Preview, SourceKind, SourceVersion } from "@/lib/mock/types";
+import type { SendTurnRequest } from "@/lib/api-contracts";
 import { SourcePanel } from "./source-panel";
 import { PreviewDialog, UploadDialog } from "./source-dialogs";
 import { ChatAnswer } from "./chat-answer";
@@ -32,7 +33,7 @@ export function Workspace() {
   const [announcement, setAnnouncement] = useState("");
   const failNextSend = useRef(false);
   const failNextUpload = useRef(false);
-  const drawerTrigger = useRef<HTMLButtonElement>(null);
+  const drawerTrigger = useRef<HTMLElement | null>(null);
   const railTrigger = useRef<HTMLButtonElement>(null);
   const uploadTrigger = useRef<HTMLElement>(null);
   const previewTrigger = useRef<HTMLElement>(null);
@@ -42,13 +43,13 @@ export function Workspace() {
   const allSources = new Map(sources.map((source) => [source.id, source]));
   const availableSources = sources.filter(({ listed }) => listed);
   const resume = availableSources.find(({ kind, status }) => kind === "resume" && status === "ready");
-  const isPinned = active.turns.length > 0;
-  const selectedIds = isPinned ? active.sourceIds : [
+  const selectedIds = [
     ...(resume ? [resume.id] : []),
-    ...selectedJobs.filter((id) => allSources.get(id)?.status === "ready"),
+    ...selectedJobs.filter((id) => {
+      const source = allSources.get(id);
+      return source?.kind === "job" && source.listed && source.status === "ready";
+    }),
   ];
-  const hasUnavailable = selectedIds.some((id) => allSources.get(id)?.status !== "ready");
-  const canAsk = selectedIds.length > 0 && !hasUnavailable;
   const isSending = inFlight.includes(active.id);
   const draft = drafts[active.id] ?? "";
   const error = errors[active.id];
@@ -56,6 +57,14 @@ export function Workspace() {
     const source = allSources.get(id);
     return source ? [source] : [];
   });
+  const selectedResume = selectedSourceValues.find(({ kind }) => kind === "resume");
+  const hasReadyResume = selectedResume?.status === "ready";
+  const selectedJobSourceIds = selectedSourceValues.filter(({ kind }) => kind === "job").map(({ id }) => id);
+  const jobDescriptionCount = selectedJobSourceIds.length;
+  const contextSummary = hasReadyResume
+    ? `1 resume + ${jobDescriptionCount} ${jobDescriptionCount === 1 ? "job description" : "job descriptions"}`
+    : `Resume required + ${jobDescriptionCount} ${jobDescriptionCount === 1 ? "job description" : "job descriptions"}`;
+  const canAsk = Boolean(hasReadyResume);
   const selectedJobCount = selectedSourceValues.filter(({ kind }) => kind === "job").length;
   const canCompare = selectedSourceValues.some(({ kind }) => kind === "resume") && selectedJobCount >= 2;
   const canAssess = selectedSourceValues.some(({ kind }) => kind === "resume") && selectedJobCount >= 1;
@@ -85,11 +94,26 @@ export function Workspace() {
   }
 
   function toggleJob(id: string) {
-    const jobs = selectedIds.filter((sourceId) => allSources.get(sourceId)?.kind === "job" && allSources.get(sourceId)?.listed);
-    setSelectedJobs(jobs.includes(id) ? jobs.filter((jobId) => jobId !== id) : [...jobs, id]);
-    if (isPinned) {
-      setActive(mock.createConversation());
-      setAnnouncement("Source selection changed. Started a new conversation.");
+    const source = allSources.get(id);
+    if (source?.kind !== "job" || !source.listed || source.status !== "ready") return;
+    setSelectedJobs((jobs) => jobs.includes(id) ? jobs.filter((jobId) => jobId !== id) : [...jobs, id]);
+  }
+
+  function focusSourceSelection(kind: "desktop" | "mobile") {
+    const panel = document.querySelector<HTMLElement>(`[data-source-panel="${kind}"]`);
+    const target = panel?.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)')
+      ?? panel?.querySelector<HTMLButtonElement>(".source-panel-top button");
+    target?.focus();
+  }
+
+  function openSources(event: MouseEvent<HTMLButtonElement>) {
+    drawerTrigger.current = event.currentTarget;
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      setDrawerOpen(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => focusSourceSelection("mobile")));
+    } else {
+      setRailOpen(true);
+      requestAnimationFrame(() => focusSourceSelection("desktop"));
     }
   }
 
@@ -114,7 +138,7 @@ export function Workspace() {
   }
 
   async function addFile(kind: SourceKind, file: File, replace: boolean) {
-    const { value, error: failure } = await mock.addFile(kind, file, replace);
+    const { value, error: failure } = await mock.addFile({ kind, file, replaceActiveResume: replace });
     if (!value) return failure;
     if (kind === "job") setSelectedJobs((ids) => [...ids, value.id]);
     setUploadOpen(false);
@@ -146,7 +170,7 @@ export function Workspace() {
 
   async function send(question: string) {
     const id = active.id;
-    if (!canAsk || !question.trim() || pending.current.has(id)) return;
+    if (!canAsk || !selectedResume || !question.trim() || pending.current.has(id)) return;
     pending.current.add(id);
     setInFlight((ids) => [...ids, id]);
     setDraft(id, question);
@@ -154,7 +178,12 @@ export function Workspace() {
     const fail = failNextSend.current;
     failNextSend.current = false;
     try {
-      const { value, error: failure } = await mock.sendTurn(id, question, selectedIds, fail);
+      const request: SendTurnRequest = {
+        question,
+        resumeSourceVersionId: selectedResume.id,
+        jobDescriptionSourceVersionIds: selectedJobSourceIds,
+      };
+      const { value, error: failure } = await mock.sendTurn(id, request, fail);
       if (value) {
         setActive((current) => current.id === id ? value : current);
         setHistory(mock.listConversations());
@@ -183,6 +212,23 @@ export function Workspace() {
     onRetry: processSource,
   };
 
+  function renderSourcePills(className: string) {
+    return (
+      <ul className={`${className} context-list`} aria-label="Selected sources">
+        {selectedSourceValues.map((source) => (
+          <li key={source.id}>
+            {source.status === "ready" ? (
+              <button type="button" className="context-pill"
+                onClick={(event) => openPreview(source.id, event.currentTarget)}>
+                {source.kind === "resume" && <LockKeyhole size={12} aria-hidden="true" />}{source.name}, version {source.version}{source.kind === "resume" ? ", always included" : ""}
+              </button>
+            ) : <span className="context-pill context-unavailable">{source.name}, version {source.version}, unavailable</span>}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
   return (
     <div className="workspace">
       <header className="workspace-header">
@@ -191,10 +237,18 @@ export function Workspace() {
           <span>CareerLens<span className="brand-suffix">AI</span></span>
         </div>
         <p className="workspace-caption">Career intelligence workspace</p>
+        <a className="source-code-link" href="https://github.com/akashWhoCodes/CareerLensAI" target="_blank"
+          rel="noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.08c-3.14.68-3.8-1.33-3.8-1.33-.5-1.3-1.22-1.65-1.22-1.65-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.58 1.2 3.2.92.1-.71.38-1.2.7-1.48-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.24 1.13-3.03-.11-.28-.49-1.43.11-2.99 0 0 .92-.3 3.08 1.16a10.7 10.7 0 0 1 5.6 0c2.13-1.46 3.06-1.16 3.06-1.16.61 1.56.23 2.71.12 2.99.7.79 1.12 1.8 1.12 3.03 0 4.32-2.63 5.27-5.14 5.55.4.35.75 1.03.75 2.08v3.09c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z" />
+          </svg><span>Source code</span>
+        </a>
         <details className="mock-menu">
-          <summary>Mock mode<ChevronDown size={14} /></summary>
+          <summary><span className="mock-label">Mock<span className="mock-label-extra"> mode</span></span><ChevronDown size={14} /></summary>
           <div className="mock-menu-content">
             <p>Answers use synthetic sample documents. Uploaded PDFs stay in this browser session.</p>
+            <p>Open source under <a className="license-link" href="https://github.com/akashWhoCodes/CareerLensAI/blob/main/LICENSE"
+              target="_blank" rel="noreferrer">AGPL-3.0</a>.</p>
             <Button variant="ghost" onClick={(event) => {
               failNextUpload.current = true;
               setAnnouncement("The next PDF processing attempt will simulate a failure.");
@@ -223,8 +277,8 @@ export function Workspace() {
 
         <main className="conversation" aria-label="Conversation">
           <div className="conversation-header">
-            <Button variant="ghost" ref={drawerTrigger} className="drawer-trigger size-11 px-0"
-              aria-label="Open sources" aria-haspopup="dialog" onClick={() => setDrawerOpen(true)}><PanelLeftOpen /></Button>
+            <Button variant="ghost" className="drawer-trigger size-11 px-0"
+              aria-label="Open sources" aria-haspopup="dialog" onClick={openSources}><PanelLeftOpen /></Button>
             {!railOpen && (
               <Button variant="ghost" ref={railTrigger} className="rail-trigger size-11 px-0"
                 aria-label="Expand sources" aria-controls="desktop-sources" aria-expanded={false}
@@ -235,28 +289,30 @@ export function Workspace() {
             )}
             <div className="conversation-heading">
               <h1 title={active.title}>{active.title}</h1>
-              <p>{isPinned ? "Source versions pinned" : "Document-grounded chat"}</p>
+              <p>Sources can change between messages</p>
             </div>
+            <Button variant="ghost" className="source-control" aria-label={`Manage sources for next message (${contextSummary})`}
+              onClick={openSources}>
+              <Files size={17} /><span className="source-control-label">Sources</span>
+              <span className="source-control-count" aria-hidden="true">{selectedIds.length}</span>
+            </Button>
             <Button variant="ghost" className="new-chat-icon size-11 px-0" aria-label="Start a new chat" title="New chat" onClick={newChat}>
               <SquarePen />
             </Button>
           </div>
 
-          {isPinned && (
+          {selectedSourceValues.length > 0 && (
             <div className="context-bar">
               <div className="reading-column">
-                <ul className="context-list" aria-label="Pinned sources">
-                  {selectedSourceValues.map((source) => (
-                    <li key={source.id}>
-                      {source.status === "ready" ? (
-                        <button type="button" className="context-pill"
-                          onClick={(event) => openPreview(source.id, event.currentTarget)}>
-                          <LockKeyhole size={12} />{source.name}, version {source.version}
-                        </button>
-                      ) : <span className="context-pill context-unavailable">{source.name}, version {source.version}, unavailable</span>}
-                    </li>
-                  ))}
-                </ul>
+                <p className="context-note">Sources for your next message</p>
+                {renderSourcePills("context-desktop-list")}
+                <details className="context-disclosure">
+                  <summary>
+                    <span><LockKeyhole size={14} aria-hidden="true" />{contextSummary}</span>
+                    <ChevronDown size={15} aria-hidden="true" />
+                  </summary>
+                  {renderSourcePills("context-mobile-list")}
+                </details>
               </div>
             </div>
           )}
@@ -293,6 +349,14 @@ export function Workspace() {
                 {isSending && <p className="turn-loading" role="status">Preparing sample answer…</p>}
               </div>
             )}
+            {active.turns.length > 0 && !isSending && !error && (
+              <div className="reading-column follow-up-disclosure">
+                <details>
+                  <summary>Suggested follow-up</summary>
+                  <Button className="prompt-button" onClick={() => send("What interview follow-up should I prepare?")}>Prepare an interview follow-up <ArrowRight /></Button>
+                </details>
+              </div>
+            )}
           </div>
 
           <div className="composer-area">
@@ -303,16 +367,11 @@ export function Workspace() {
                   {canAsk && <Button variant="ghost" className="ml-auto min-h-8 px-2" disabled={!draft.trim() || isSending} onClick={() => send(draft)}>Retry send</Button>}
                 </div>
               )}
-              {isPinned && !isSending && !hasUnavailable && !error && (
-                <div className="follow-ups">
-                  <Button className="prompt-button" onClick={() => send("What interview follow-up should I prepare?")}>Prepare an interview follow-up <ArrowRight /></Button>
-                </div>
-              )}
               <form onSubmit={(event) => { event.preventDefault(); void send(draft); }} className="composer">
                 <div className="composer-entry">
                   <label htmlFor="question" className="sr-only">Ask a question</label>
-                  <textarea id="question" rows={2} maxLength={MAX_QUESTION_LENGTH} value={draft} disabled={!canAsk}
-                    readOnly={isSending} placeholder={canAsk ? "Ask about your selected sources…" : "Ask about a resume or job description…"}
+                  <textarea id="question" rows={1} maxLength={MAX_QUESTION_LENGTH} value={draft} disabled={!canAsk}
+                    readOnly={isSending} placeholder={canAsk ? "Ask about your resume or selected roles…" : "Add a ready resume to start a conversation…"}
                     onChange={(event) => setDraft(active.id, event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -324,12 +383,13 @@ export function Workspace() {
                     disabled={!canAsk || !draft.trim() || isSending}><ArrowUp /></Button>
                 </div>
                 <div className="composer-context">
-                  <span><Files size={15} />{selectedIds.length} {isPinned ? "pinned" : "selected"} {selectedIds.length === 1 ? "source" : "sources"}</span>
-                  {hasUnavailable
-                    ? <span>Start a new chat with ready sources.</span>
-                    : !canAsk
-                      ? <span>Add or select a ready source.</span>
-                      : <span>Answers are simulated.</span>}
+                  <button type="button" className="composer-source-trigger" aria-label={`Manage sources (${contextSummary})`}
+                    onClick={openSources}>
+                    <LockKeyhole size={14} aria-hidden="true" />{contextSummary}
+                  </button>
+                  {!hasReadyResume
+                    ? <span>Add a ready resume to enable chat.</span>
+                    : <span>For your next message.</span>}
                 </div>
               </form>
             </div>

@@ -1,5 +1,7 @@
 # Interactive Mock Frontend Implementation Plan
 
+> Historical plan for the v0.0.2 implementation. Its conversation-level source-pinning decisions were superseded by the dynamic per-turn source-snapshot policy in `docs/requirements.md` and `docs/architecture.md`.
+
 > **For agentic workers:** Implement this approved plan task by task. The Frontend Developer specialist owns application and package files; the primary agent owns this plan and `DESIGN.md`.
 
 **Goal:** Deliver a polished, responsive, fully interactive CareerLensAI mock workspace with source-version-pinned conversations, PDF previews, grounded synthetic answers, and Playwright verification.

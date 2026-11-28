@@ -2,6 +2,8 @@
 
 CareerLensAI is a document-grounded career intelligence workspace. The current milestone is an interactive frontend mock with synthetic sample documents and answers; it does not call a backend or any live AI/storage service.
 
+The application header links to this repository's source code, and Mock mode identifies its AGPL-3.0 license. A production deployment must link to the exact corresponding source version using its release tag or commit permalink; it must not point to a different deployed version through a moving branch link.
+
 ## Run the mock frontend
 
 Requirements: Node.js 20.9 or newer and Corepack (or pnpm 12 directly).

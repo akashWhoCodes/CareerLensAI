@@ -42,9 +42,11 @@ If documents conflict, identify the conflict and seek a developer decision rathe
 - Inspect installed skills before using them; do not install or execute remote scripts without approval. Report unavailable skills and proceed with the project instructions. The approved DESIGN.md is the design authority, not a vote between skills.
 
 ## Current milestone
-Phase 0 design approval and v0.0.2 mock frontend are complete. The UI is interactive and verified with synthetic content; no live OpenAI, Supabase or other backend calls are made in mock mode.
+Phase 0 design approval and the v0.0.2 mock frontend are complete. The v0.0.3 UI/accessibility refinements use one Sources sidebar/drawer and immutable per-turn source snapshots. The UI is interactive with synthetic content; mock mode makes no live OpenAI, Supabase or other backend calls.
 
-Next: complete the focused v0.0.3 UI/accessibility review, then plan real API integration. Do not connect a backend or broaden architecture before that work is approved.
+Next: prepare a separate plan for real API/document-ingestion integration. Do not implement backend integration until that plan is approved. Every future inference request must independently validate the active ready resume and selected ready job descriptions; store immutable source-version associations per submitted turn. Earlier assistant answers and findings are conversation history, not evidence from documents deselected for a later turn.
+
+For source management, reuse the existing Sources rail on desktop and Sources drawer on mobile. Header/composer source controls open that same interface. Do not add a separate source popover or source-management dialog. Resume is always included and locked; ready job descriptions can change between turns. A turn's source-version snapshot and citations remain unchanged when current selection changes.
 
 ## Scope guardrails
 v0.1 uses native PDF processing, document-scoped SQL retrieval, Supabase Storage/PostgreSQL and OpenAI. Do not introduce vector embeddings, pgvector, OCR, explicit vision fallback, LangGraph, PGMQ, Redis, background workers, microservices or Kubernetes in v0.1 without approval. Do not implement features merely to demonstrate a technology.

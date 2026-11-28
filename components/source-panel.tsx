@@ -1,4 +1,4 @@
-import { FileText, History, PanelLeftClose, Plus, RotateCw, X } from "lucide-react";
+import { FileText, History, LockKeyhole, PanelLeftClose, Plus, RotateCw, X } from "lucide-react";
 import type { MouseEvent } from "react";
 import type { Conversation, SourceVersion } from "@/lib/mock/types";
 import { Button } from "./ui/button";
@@ -24,6 +24,7 @@ export function SourcePanel({
 }: SourcePanelProps) {
   const resume = sources.filter(({ kind }) => kind === "resume");
   const jobs = sources.filter(({ kind }) => kind === "job");
+  const panelKind = onCollapse ? "desktop" : "mobile";
 
   function sourceRow(source: SourceVersion) {
     const ready = source.status === "ready";
@@ -33,12 +34,22 @@ export function SourcePanel({
           {source.kind === "job" ? (
             <label className="source-check">
               <input type="checkbox" checked={selectedIds.includes(source.id)} disabled={!ready}
-                aria-label={source.name} onChange={() => onToggle(source.id)} />
+                aria-label={source.name} aria-describedby={`${panelKind}-source-selection-note`}
+                onChange={() => onToggle(source.id)} />
             </label>
-          ) : <span className="source-icon"><FileText size={17} /></span>}
+          ) : (
+            <span className="source-icon"><FileText size={17} /></span>
+          )}
           <div className="min-w-0 grow">
-            <p className="source-name" title={source.name}>{source.name}</p>
-            <p className="source-detail">{source.detail}, version {source.version}</p>
+            <div className="source-name-line">
+              <p className="source-name" title={source.name}>{source.name}</p>
+              {source.kind === "resume" && (
+                <span className="source-required-indicator"><LockKeyhole size={12} aria-hidden="true" />Always included</span>
+              )}
+            </div>
+            <p className="source-detail" title={`${source.detail}, version ${source.version}`}>
+              {source.detail}, version {source.version}
+            </p>
           </div>
         </div>
         {source.status === "failed" && <p className="source-error" role="status">Processing failed. Retry or remove this file.</p>}
@@ -64,7 +75,7 @@ export function SourcePanel({
   }
 
   return (
-    <div className="source-panel">
+    <div className="source-panel" data-source-panel={panelKind}>
       {onCollapse && (
         <div className="source-panel-heading">
           <h2>Sources</h2>
@@ -76,11 +87,14 @@ export function SourcePanel({
       <div className="source-panel-top">
         <Button onClick={onAdd} className="w-full justify-start bg-surface"><Plus /> Add sources</Button>
       </div>
+      <p className="source-selection-note" id={`${panelKind}-source-selection-note`}>
+        Selected job descriptions will be used for your next message. Earlier answers keep their original source versions.
+      </p>
       <div className="source-groups">
         <section aria-labelledby={onCollapse ? "desktop-resume" : "drawer-resume"}>
           <h3 id={onCollapse ? "desktop-resume" : "drawer-resume"}>Resume</h3>
           {resume.length ? <ul className="source-list">{resume.map(sourceRow)}</ul>
-            : <p className="source-empty">Add one resume to assess your experience.</p>}
+            : <p className="source-empty">Add a ready resume to enable conversations. It is always included.</p>}
         </section>
         <section aria-labelledby={onCollapse ? "desktop-jobs" : "drawer-jobs"}>
           <h3 id={onCollapse ? "desktop-jobs" : "drawer-jobs"}>Job descriptions</h3>

@@ -33,7 +33,7 @@ export function getAnswer(question: string, sources: readonly SourceVersion[]): 
       return {
         kind: "text",
         heading: "Select a resume and two roles",
-        intro: "Start a new chat with the sample resume and at least two job descriptions to see a side-by-side assessment.",
+        intro: "Select at least two ready job descriptions in Sources to see a side-by-side assessment.",
       };
     }
     return {
@@ -63,7 +63,7 @@ export function getAnswer(question: string, sources: readonly SourceVersion[]): 
       return {
         kind: "text",
         heading: "Select a resume and a job description",
-        intro: "Start a new chat with both sample sources to map the role requirements to resume evidence.",
+        intro: "Select a ready job description in Sources to map the role requirements to resume evidence.",
       };
     }
     return {

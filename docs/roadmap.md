@@ -6,7 +6,7 @@ Use small vertical slices. Protect the working baseline and stop adding scope if
 |---|---|---|
 | v0.0.1 | Design and API contract proposal | Developer approves DESIGN.md, journeys, states and minimal plan |
 | v0.0.2 | Interactive mock UI | NotebookLM-inspired two-pane experience with synthetic data; upload, selection, chat, comparison, citations and error states work |
-| v0.0.3 | Focused UI audit | Desktop/mobile and keyboard paths verified; fix material usability problems, not cosmetic perfection |
+| v0.0.3 | Focused UI/accessibility review and dynamic conversation context | Desktop/mobile and keyboard paths verified; the Sources rail/drawer is the single source-management interface; job selection may change between turns; each turn retains its immutable source-version snapshot; source-code and license links visible |
 | v0.0.4 | Real document ingestion | Supabase storage/database, native PDF processing and one real upload-to-ready flow |
 | v0.0.5 | Real conversation | SQL retrieval, grounded responses and citations, independent chats, cache-aware prompts and observable usage |
 | v0.1 | Minimum submission-ready version | Real end-to-end demo, tests/evals, Docker Compose, README and screenshots; safe access if deployed |
@@ -15,10 +15,10 @@ Use small vertical slices. Protect the working baseline and stop adding scope if
 | v0.4 | Additional evaluations/orchestration | Comparative results; LangGraph only if justified |
 
 ## Current status
-The developer approved the design and mock implementation approach. The v0.0.2 interactive mock frontend is implemented and verified. The focused v0.0.3 UI/accessibility review is complete; no material usability issues were found and no UI code changes were needed. No real backend or external service is connected.
+The developer approved the design and mock implementation approach. The v0.0.2 interactive mock frontend is implemented and verified. The v0.0.3 frontend refinement centralizes source management in the Sources rail/drawer and lets job selection change between turns while each submitted turn retains its source-version snapshot. A ready resume remains mandatory; resume-only chat is supported; mobile summary/composer behavior is compact; and repository/license links are visible. No real backend or external service is connected.
 
 ## Current next action
-Plan the v0.0.4 real document-ingestion integration; keep the mock adapter as the frontend contract boundary. Do not connect a backend until that plan is approved.
+Propose a separate v0.0.4 real document-ingestion plan. Keep the mock adapter as the frontend contract boundary. Do not implement backend integration until that plan is approved.
 
 ## Delivery priority
 1. Functional native PDF document-to-answer workflow and polished core UI.
