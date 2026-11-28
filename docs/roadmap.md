@@ -14,8 +14,11 @@ Use small vertical slices. Protect the working baseline and stop adding scope if
 | v0.3 | Adaptive PDF pipeline | Direct text extraction, text inference, vision fallback and optional OCR; benchmark against native PDF |
 | v0.4 | Additional evaluations/orchestration | Comparative results; LangGraph only if justified |
 
+## Current status
+The developer approved the design and mock implementation approach. The v0.0.2 interactive mock frontend is implemented and verified. The focused v0.0.3 UI/accessibility review is complete; no material usability issues were found and no UI code changes were needed. No real backend or external service is connected.
+
 ## Current next action
-Design proposal only. Inspect repository and available skills, propose a coherent visual system and frontend interaction plan, then obtain approval before implementation. No backend integration or dependency installation during this step.
+Plan the v0.0.4 real document-ingestion integration; keep the mock adapter as the frontend contract boundary. Do not connect a backend until that plan is approved.
 
 ## Delivery priority
 1. Functional native PDF document-to-answer workflow and polished core UI.

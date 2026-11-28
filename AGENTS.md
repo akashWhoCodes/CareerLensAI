@@ -42,12 +42,22 @@ If documents conflict, identify the conflict and seek a developer decision rathe
 - Inspect installed skills before using them; do not install or execute remote scripts without approval. Report unavailable skills and proceed with the project instructions. The approved DESIGN.md is the design authority, not a vote between skills.
 
 ## Current milestone
-Phase 0: design proposal only. Inspect the repo and skills, propose information architecture, key journeys, visual system, responsive layout, mock data contracts and a minimal implementation plan. Do not scaffold application code or install dependencies until the developer approves the design and implementation phase.
+Phase 0 design approval and v0.0.2 mock frontend are complete. The UI is interactive and verified with synthetic content; no live OpenAI, Supabase or other backend calls are made in mock mode.
 
-After approval, build an interactive mock UI first, then replace its transport with real API integration incrementally. Clearly identify simulated data and metrics. No live OpenAI or Supabase calls in mock mode.
+Next: complete the focused v0.0.3 UI/accessibility review, then plan real API integration. Do not connect a backend or broaden architecture before that work is approved.
 
 ## Scope guardrails
 v0.1 uses native PDF processing, document-scoped SQL retrieval, Supabase Storage/PostgreSQL and OpenAI. Do not introduce vector embeddings, pgvector, OCR, explicit vision fallback, LangGraph, PGMQ, Redis, background workers, microservices or Kubernetes in v0.1 without approval. Do not implement features merely to demonstrate a technology.
 
 ## Definition of done
 Acceptance criteria met; critical paths and failures tested; applicable lint/type/build checks pass; code is understandable; documentation reflects actual behaviour; limitations are explicit. For submission, mock mode is not a substitute for a verified live document-to-answer workflow.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

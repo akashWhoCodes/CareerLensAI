@@ -1,6 +1,6 @@
 # Architecture: v0.1
 
-Status: Baseline from design discussions, not yet implemented or benchmarked.
+Status: The interactive mock frontend is implemented and verified. This document's backend, storage, inference, deployment and benchmark decisions remain proposals and are not implemented.
 
 ## Technology and boundaries
 Next.js/TypeScript, Tailwind/shadcn/ui frontend; Python/FastAPI modular monolith backend. Supabase PostgreSQL and private Supabase Storage. OpenAI official SDK, Responses API and native PDF inputs. Docker Compose local; GitHub Actions and Fly.io preferred for protected hosted demo. AGPL-3.0 repository. Supabase Auth preferred, final access design pending. AWS ECS Fargate productionisation proposal is documentation only.
@@ -54,9 +54,12 @@ Use structured logs, correlation IDs, request timeouts, bounded retries, validat
 | Supabase PostgreSQL/Storage, Docker Compose | Preferred/agreed baseline |
 | NotebookLM-inspired two-pane UI, UI-first sequence | Agreed |
 | Resume-centric cache-aware prompt construction | Agreed direction |
+| Mock frontend: Next.js App Router, strict TypeScript, Tailwind, shadcn/ui, Lucide, Geist, pnpm, Playwright | Implemented; mock-only |
+| Typed fixture adapter; local `File` previews; no MSW or global state library | Implemented; mock-only |
+| Dark mode | Deferred |
 | OpenAI model, Files API retention, explicit caching syntax/TTL | Validate before use |
 | Default native PDF vs extracted-text chat representation | Evaluate |
 | Supabase Auth vs restricted demo; storage SDK; DB client | Open |
-| Streaming, mock transport, package manager details | Proposed, not final |
+| Real streaming, authenticated transport, package manager use for backend | Decide during integration |
 
 Future: selective section-aware pgvector RAG for semantic discovery; text-first PDF extraction plus vision fallback for image-heavy PDFs; compare accuracy/latency/cost with native PDF; LangGraph only if conditional orchestration justifies it. No performance claims until benchmarked.
