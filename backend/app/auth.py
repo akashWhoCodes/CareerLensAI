@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from typing import Protocol
+from uuid import UUID
+
+import jwt
+from jwt import PyJWKClient, PyJWTError
+
+from app.settings import Settings
+
+
+class AuthenticationError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Principal:
+    user_id: UUID
+
+
+class Authenticator(Protocol):
+    async def authenticate(self, encoded_token: str) -> Principal: ...
+
+
+class JwtAuthenticator:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._jwks = PyJWKClient(
+            settings.auth_jwks_url,
+            timeout=5,
+            cache_keys=True,
+            max_cached_keys=16,
+            lifespan=300,
+        )
+
+    async def authenticate(self, encoded_token: str) -> Principal:
+        try:
+            header = jwt.get_unverified_header(encoded_token)
+            algorithm = header.get("alg")
+            if algorithm not in {"ES256", "RS256"}:
+                raise AuthenticationError("Invalid access token")
+            signing_key = await asyncio.to_thread(
+                self._jwks.get_signing_key_from_jwt, encoded_token
+            )
+            claims = jwt.decode(
+                encoded_token,
+                signing_key.key,
+                algorithms=[algorithm],
+                issuer=self.settings.auth_issuer_url,
+                audience=self.settings.auth_audience,
+                options={"require": ["exp", "iat", "iss", "sub", "aud"]},
+            )
+            return Principal(user_id=UUID(claims["sub"]))
+        except AuthenticationError:
+            raise
+        except (PyJWTError, OSError, TimeoutError, ValueError, KeyError) as error:
+            raise AuthenticationError("Invalid access token") from error

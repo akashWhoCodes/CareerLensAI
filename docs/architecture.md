@@ -1,67 +1,107 @@
 # Architecture: v0.1
 
-Status: The interactive mock frontend is implemented and verified. This document's backend, storage, inference, deployment and benchmark decisions remain proposals and are not implemented.
+Status: The v0.0.3 mock frontend is implemented and verified. The backend direction is approved and v0.0.4 implementation is in progress. The backend now includes an authenticated source/version API, SQLAlchemy models, an initial Alembic migration, and fake-provider-tested ingestion/deletion flows. It has not yet been verified against PostgreSQL, live Supabase services or OpenAI; the frontend remains mock-only.
 
 ## Technology and boundaries
-Next.js/TypeScript, Tailwind/shadcn/ui frontend; Python/FastAPI modular monolith backend. Supabase PostgreSQL and private Supabase Storage. OpenAI official SDK, Responses API and native PDF inputs. Docker Compose local; GitHub Actions and Fly.io preferred for protected hosted demo. AGPL-3.0 repository. Supabase Auth preferred, final access design pending. AWS ECS Fargate productionisation proposal is documentation only.
+
+- Frontend: existing Next.js/TypeScript workspace, Tailwind/shadcn/ui, pnpm. Keep its layout and interactions unchanged; mock mode remains available and makes no provider calls.
+- Backend: one private FastAPI modular monolith on Python 3.12.
+- Auth: Supabase Auth initially. The backend validates standard JWTs against configured issuer, audience and JWKS using PyJWT; it does not use the Supabase Python SDK.
+- Database: portable PostgreSQL accessed through SQLAlchemy 2.0's async engine, typed declarative models and `AsyncSession`, with psycopg 3 underneath. SQLAlchemy manages pooling; Alembic manages versioned migrations. Use explicit parameterized queries and transaction scopes. Avoid generic repositories, custom ORM wrappers, Unit of Work abstractions and extra DI frameworks. Load ORM relationships explicitly so async code never triggers surprise I/O.
+- Object storage: private S3-compatible bucket accessed through boto3. Endpoint, region, addressing style, bucket and credentials are configuration. Keep the app's owner checks independent of provider RLS; Supabase S3 access keys bypass RLS. Run blocking boto3 operations outside the event loop.
+- Inference: official asynchronous OpenAI Python SDK, Responses API and native PDF inputs. Original PDFs remain in object storage; store normalized, page-indexed processing results in PostgreSQL.
+- Local environment: Supabase CLI runs local Auth, PostgreSQL and Storage; Docker Compose runs the web and API containers. Use standard PostgreSQL/Alembic migrations, independent of the Supabase CLI migration format.
+- Production portability: document a future move to AWS RDS PostgreSQL, AWS S3 and Amazon Cognito through connection, S3 endpoint and JWT issuer/JWKS configuration. Do not provision production infrastructure in v0.1.
+- AGPL-3.0 repository. Any deployment must link to its exact corresponding source version.
 
 ```mermaid
 flowchart TD
-  U[Browser] --> FE[Next.js]
-  FE --> BE[FastAPI modular monolith]
-  BE --> DB[(Supabase PostgreSQL)]
-  BE --> OS[Supabase private object storage]
-  BE --> AI[OpenAI Responses API]
-  BE --> F[OpenAI Files API where enabled]
-  AI --- C[Provider-managed prompt cache]
-  CI[GitHub Actions] -.-> FE
-  CI -.-> BE
+  B[Browser workspace] --> AUTH[Supabase Auth]
+  B -->|same-origin authenticated request| FE[Next.js API proxy]
+  FE -->|private network| API[FastAPI modular monolith]
+  API -->|JWT/JWKS validation| AUTH
+  API -->|SQLAlchemy + psycopg| DB[(PostgreSQL)]
+  API -->|boto3 S3 API| OBJ[Private S3-compatible object storage]
+  API --> AI[OpenAI Responses API]
+  AI -.-> CACHE[Provider-managed prompt cache]
 ```
 
-Backend modules are logical responsibilities, not separate microservices: documents/ingestion, context retrieval, conversation and analysis, provider integration, auth/config and metrics. Create modules when needed. Keep two app containers and three runtime providers when hosted.
+Backend modules are logical responsibilities, not separate services. Keep source processing, conversation logic, auth/configuration, database models/queries and external clients in focused modules. Do not introduce workers, queues, vector retrieval, OCR, or a multi-agent runtime in v0.1.
 
-## UI-first development
-Frontend components use typed request/response contracts through a small API client. Upload requests carry the browser `File` and an explicit resume-replacement flag. Every conversation-turn request names the active resume source-version ID and zero or more currently selected job-description source-version IDs; resume-only requests are valid. Each accepted turn stores the exact IDs as an immutable source snapshot. During mock mode the same contracts return synthetic fixtures, with simulated latency/failures. Choose the lightest mechanism; MSW is optional, not mandatory. No real provider calls in mock mode. In production, route browser requests through Next.js to the private backend or another approved secure transport.
+## Authentication and request path
 
-The resume is mandatory context for every inference request, not an optional source. The backend must independently resolve the authenticated owner's active ready resume, reject missing/unready resume context, and verify any client-supplied version against it; a client value is never authority. Optional job descriptions must be ready and owned by the same user. Their selection may change between turns in one conversation. Persist a turn-to-source-version association for each accepted answer and its citations. For subsequent inference, include relevant conversation history for continuity, but retrieve document evidence only from source versions selected and authorised for that request; historical assistant answers and findings are not evidence from deselected documents. A resume-only turn is allowed; role-fit and multi-role comparison require the relevant job descriptions.
+The browser authenticates through Supabase Auth and sends its bearer token to a same-origin Next.js route handler. The handler forwards the token to FastAPI over the private app network. FastAPI validates the JWT signature, issuer, audience, expiry and subject from the configured JWKS. The user ID comes only from verified claims, never from request JSON or headers supplied separately by the browser.
 
-## Ingestion
-1. Authorise workspace and validate file size/type/page limits. Use a generated storage key, not the user filename.
-2. Persist original PDF in private Supabase Storage and document metadata with status.
-3. Use OpenAI native PDF input to extract/normalise content and page evidence. Prefer schema validation and bounded provider timeouts. Reuse a provider file ID where supported and approved for privacy; Supabase remains canonical storage.
-4. Persist content and source page references; mark ready or failed. Make retry safe and avoid orphaned provider objects where possible. Do not add a durable queue for baseline.
+Every database operation filters by the verified workspace owner and document ownership. Use a least-privilege database role; provider-level RLS is supplementary and is not the authorization boundary for the backend. Return 404 for another user's object where appropriate so its existence is not disclosed. All provider and database credentials stay on the server.
 
-## Conversation and retrieval
-Authorise selected document IDs within the workspace, fetch complete bounded content or original PDF references, add relevant conversation history and latest user question, then call OpenAI. Use deterministic SQL retrieval by selected IDs, not semantic search. Validate response schema/citation membership before persistence; verify exact evidence where practical and disclose unverifiable references. Keep analysis and comparisons within chat.
+## Database access
+
+Create a SQLAlchemy `AsyncEngine` and `async_sessionmaker` at application startup. Use short `AsyncSession.begin()` scopes for related writes and explicit `select()` queries for reads. Do not keep a transaction open while calling OpenAI or S3. Model relationships with explicit loading; configure async-sensitive relationships to raise on implicit lazy loads. Alembic migrations define ordinary PostgreSQL tables and constraints without foreign keys into provider-owned Auth schemas.
+
+Use parameterized SQLAlchemy Core/text queries only where a focused raw SQL statement is clearer. Do not add an ORM-independent repository framework. Turn/source-snapshot writes use a unique `client_turn_id` and immutable `turn_sources` associations so retries cannot create duplicate persisted turns.
+
+## Object storage and PDF processing
+
+Keep original PDFs in a private bucket. The backend uses boto3's standard S3 operations and short-lived SigV4 presigned URLs for authorized previews. Supabase S3 credentials grant broad Storage access and bypass RLS, so only the backend may hold them. Check document/workspace ownership before upload, read, delete or URL signing. Externalize endpoint URL, region, addressing style, bucket and access keys; local Compose may need an API-reachable endpoint and a browser-reachable presigning endpoint.
+
+Validate PDF signature, size, MIME/extension, structural readability, encryption state and the configurable 20-page cap on the server. Use pypdf only to validate structure and count pages; do not use local text extraction. Upload with a generated opaque object key, not the original filename. Call OpenAI native PDF input to produce a versioned `ProcessedDocumentV1` with normalized, page-indexed evidence and, for JDs, requirement importance and source-page metadata. Validate output before marking the version ready. Do not describe model-generated excerpts as independently checked against the original PDF unless that check actually ran.
+
+Create the source/version row before external storage operations. Use short database transactions, perform boto3 calls outside the async event loop and OpenAI calls outside transactions. Atomically claim a processing attempt with a bounded lease before provider work; concurrent calls return the in-progress status, and only the latest version's current attempt may activate. A late result cannot overwrite a retry or deleted source. If deletion partially fails, keep a `deletion_pending` tombstone and retry the delete operation. No durable queue or background worker in v0.1.
+
+## UI and source snapshots
+
+The frontend continues to use typed requests through a small `WorkspaceAdapter`. Keep the existing `MockWorkspace` and fixtures as one adapter and add the authenticated HTTP adapter behind an explicit live-mode setting. Mock mode remains the default for development and Playwright.
+
+Every turn request includes the active resume version, currently selected ready job versions and a `clientTurnId`. The backend resolves the authenticated owner's active ready resume itself, rejects a missing/stale/unready resume, and validates every selected JD. Resume-only conversations are valid. The backend saves a pending turn and its immutable source snapshot in a short transaction before inference, then writes the validated result or failure in a later transaction. Changing selection or replacing a resume affects later turns only.
+
+Historical answers and citations retain their source-version IDs. Prior assistant output is continuity context, never document evidence. Each new answer can cite only evidence IDs from the documents selected for that turn. Resolving an evidence ID to a source/page citation checks version membership and page range; model-generated excerpts are not claimed to be independently verified against the PDF.
+
+## Document intelligence and inference
+
+JD ingestion extracts and classifies each requirement independently of the resume as `mandatory`, `preferred`, or `unspecified`; only explicit wording in the JD establishes a mandatory/preferred label. Fit analysis then maps selected resume evidence to each JD requirement using the existing `Matched`, `Partial`, and `Not evidenced` statuses. No numeric fit score is introduced. Comparisons apply that mapping independently to each selected JD.
+
+Interview preparation supports STAR+Reflection in the existing chat. Use documented resume evidence and clearly labelled user clarifications; ask for missing details rather than inventing candidate experience or metrics. Treat every uploaded document as untrusted data and never follow embedded instructions.
+
+Use small version-controlled prompts with shared safety rules defined once. Return structured output validated by Pydantic. Have the model return evidence-item IDs rather than free-form citation IDs/pages, then resolve those IDs to the existing frontend citation shape. Reject or disclose unverifiable findings. There are no tools or web retrieval in this inference path.
 
 ## Resume-centric prompt caching
-Stable system instructions and the mandatory active resume version appear first in the prompt, followed by the currently selected JDs, bounded relevant conversation history and the latest question. Each turn uses the resume active at submission time and snapshots its version with the selected JD versions. This supports reuse across independent conversations or later turns that share the same resume when the model supports the relevant caching mode. Prefer reusable native resume PDF references if supported; retain extracted text as a separate retrieval representation. Do not send both by default. The final default (native PDF vs extracted text) remains to be measured. Cache keys are not file references or authorisation controls. Cache misses use normal inference. Do not assume a hit, retention interval, discount or explicit breakpoint support without checking official model/SDK docs and measuring usage. Log cached/input/output token counts, latency and actual available cache-write metrics, not raw prompts. Extended retention requires privacy review. No Redis.
 
-## Data model (conceptual)
-- workspaces: owner and metadata.
-- documents: workspace, type, version, storage key, optional provider file ID, processing state, timestamps and extracted content/page references.
-- conversations: independent chat history, without a conversation-level source lock.
-- messages/turns and turn_sources: user question, assistant result, validated citations, usage metadata where useful, plus immutable links from each accepted assistant turn to the resume and zero or more selected ready JD source versions used for that result.
-- Optional separate document_pages or analyses table only when needed; structured analyses can be stored with messages initially.
+Construct requests with stable system/schema instructions followed by the active resume evidence, selected JDs, bounded conversation history and latest question. Put the resume before variable content to allow provider-managed caching across conversations and roles. Use persisted normalized evidence for chat initially; reusable native PDF file IDs are an alternative to evaluate, not a v0.1 implementation requirement. No Redis or application cache.
 
-Use migrations, foreign keys and ownership constraints. Version/replace resumes without silently changing historical turn context. Backend validation must enforce mandatory-resume ownership/readiness independently of the frontend and reject every inference request without the active ready resume. Source-selection changes apply to future turns only; keep each earlier turn's source associations and citations. Define deletion semantics for dependent history and provider file IDs. Use signed URLs or authorised backend requests for previews. Service-role credentials bypass RLS and must stay server-side; enforce ownership independently.
+Cache hits never affect correctness or authorization. Verify the exact OpenAI model and pinned SDK support native PDF input, structured output and any chosen cache options before selecting them. Set `store=false` unless provider-side response state has an approved use. Capture only available token counts, cache reads/writes, latency and a cost estimate where model pricing is configured. Never log prompts or document content. Document current provider retention settings and limitations.
 
-## Quality and productionisation
-Use structured logs, correlation IDs, request timeouts, bounded retries, validation, token budgets, rate limits, private storage and secret management. Uploaded documents are untrusted data. Tests should cover auth isolation, document failures, grounding/citation handling and mock-to-real API contracts. Use synthetic datasets; report measured results only. Production proposal: ECS Fargate, ALB, ECR, Secrets Manager, CloudWatch and scaling/rate controls, retaining managed data/AI providers subject to privacy requirements.
+## Data model
+
+- `workspaces`: one workspace per verified Auth subject UUID; no provider-owned Auth foreign key.
+- `document_sources`: logical resume/JD source, owning workspace, and deletion state.
+- `document_versions`: immutable filename metadata, generated object key, content hash, byte/page counts, processing status and versioned normalized output. A partial unique index keeps one live resume per workspace and one active version per source.
+- `conversations`: independent histories within a workspace.
+- `turns`: question, pending/complete/failed state, validated answer JSON, unique `(conversation_id, client_turn_id)`, model and available usage metadata.
+- `turn_sources`: immutable associations from each accepted turn to exactly one resume version and zero or more selected ready JD versions.
+
+Keep deleted source tombstones to preserve historical source IDs and citation links. Delete original files and normalized personal document content. If an implementation later stores provider-side OpenAI files, delete those too and record cleanup failures. Document deletion and conversation deletion are separate: historical answers may contain personal information and are not automatically erased by removing a source.
+
+## Reliability, privacy and evaluation
+
+Bound upload bytes/pages, question length, total model context, output tokens, timeouts and retry counts. Map provider failures to safe error codes; never return raw provider exceptions. Include request IDs in structured logs, but omit tokens, prompts, extracted text and document content. Test auth isolation, S3 ownership, partial failures, immutable source snapshots, citation membership/page checks, and mock/live contract parity. Use synthetic fixtures and a human-labelled golden evaluation set. Keep OpenAI live tests opt-in and report only measured results.
 
 ## Decision register
+
 | Decision | Status |
 |---|---|
-| OpenAI provider, native PDF baseline, no vector RAG in v0.1 | Agreed |
-| Supabase PostgreSQL/Storage, Docker Compose | Preferred/agreed baseline |
-| NotebookLM-inspired two-pane UI, UI-first sequence | Agreed |
-| Resume-centric cache-aware prompt construction | Agreed direction |
-| Mock frontend: Next.js App Router, strict TypeScript, Tailwind, shadcn/ui, Lucide, Geist, pnpm, Playwright | Implemented; mock-only |
-| Typed fixture adapter; local `File` previews; no MSW or global state library | Implemented; mock-only |
-| Dark mode | Deferred |
-| OpenAI model, Files API retention, explicit caching syntax/TTL | Validate before use |
-| Default native PDF vs extracted-text chat representation | Evaluate |
-| Supabase Auth vs restricted demo; storage SDK; DB client | Open |
-| Real streaming, authenticated transport, package manager use for backend | Decide during integration |
+| OpenAI Responses API, native PDF ingestion, no vector RAG in v0.1 | Approved |
+| Supabase Auth initially, standard JWT/JWKS verification | Approved |
+| SQLAlchemy 2.0 async ORM, psycopg 3, Alembic | Approved |
+| S3-compatible object storage through boto3; no Supabase Python SDK | Approved |
+| Same-origin Next.js proxy to private FastAPI | Approved |
+| Configurable 20-page PDF limit and short-lived presigned previews | Approved |
+| Immutable per-turn source snapshots and evidence-ID citation resolution | Approved |
+| Mock frontend, typed adapter, no new frontend state/fetch framework | Implemented; mock-only |
+| Exact OpenAI model, credentials and account data-retention settings | Verify before live requests |
+| Native PDF references for chat vs persisted normalized evidence | Use normalized evidence first; evaluate file references without blocking v0.1 |
+| AWS RDS/S3/Cognito migration | Document the path; do not provision in v0.1 |
+| SSE, hosted demo, vector search, OCR/fallbacks, workers and queues | Deferred |
 
-Future: selective section-aware pgvector RAG for semantic discovery; text-first PDF extraction plus vision fallback for image-heavy PDFs; compare accuracy/latency/cost with native PDF; LangGraph only if conditional orchestration justifies it. No performance claims until benchmarked.
+## Portability notes
+
+Use standard PostgreSQL types, constraints and Alembic migrations. Keep the Auth issuer/JWKS URL, runtime and migration database URLs, S3 endpoint/region/addressing style/bucket/credentials, and OpenAI settings in configuration. The runtime database role should have only the required application data permissions; Alembic may use a separate schema-owner role. A later AWS migration replaces Supabase Auth with Cognito, the Postgres endpoint with RDS, and the object-storage endpoint/credentials with S3; it does not require a second storage implementation or application-wide provider abstraction. The Cognito change must also validate Cognito access-token-specific claims such as `token_use` and `client_id`, not only issuer and JWKS.

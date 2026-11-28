@@ -6,3 +6,9 @@ next-env.d.ts
 playwright-report/
 test-results/
 .env*
+!.env.example
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+backend/.uv-cache/
