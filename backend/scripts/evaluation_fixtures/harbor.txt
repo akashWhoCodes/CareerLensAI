@@ -1,0 +1,4 @@
+SYNTHETIC JOB DESCRIPTION
+Harbor Labs - Frontend Reliability Engineer
+Mandatory: Own GitHub Actions CI pipelines end to end.
+Mandatory: Lead Blue Meridian on-call incident response.

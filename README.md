@@ -19,7 +19,7 @@ Open [http://localhost:3000](http://localhost:3000). Mock mode is the default an
 
 Requirements: Python 3.12, uv, a configured Supabase project with PostgreSQL and private S3-compatible Storage, and an OpenAI API key.
 
-Configure `backend/.env` from `backend/.env.example`. Keep `DATABASE_URL` on a least-privilege runtime role and set `MIGRATION_DATABASE_URL` to the separate schema-owner role for Alembic. Configure the Auth issuer/JWKS URLs, private bucket and S3 endpoint, and the approved OpenAI model. Do not commit environment files or put credentials in command history.
+Configure `backend/.env` from `backend/.env.example`. Provision the runtime PostgreSQL role before applying migrations: it must be a login role with database access, and the separate migration role must be able to grant that role schema/table access and create policies. Set `DATABASE_URL` to the runtime role and `MIGRATION_DATABASE_URL` to the schema-owner role for Alembic. Migration `0005_runtime_access_all_tables` grants CRUD on all six application tables and adds an idempotent backend-role RLS policy without replacing manually configured Supabase policies. These policies permit the backend role to access rows; SQL owner filters remain the user-isolation boundary. Keep both credentials private and separate. Configure Auth issuer/JWKS URLs, private bucket and S3 endpoint, and the approved OpenAI model. Do not commit environment files or put credentials in command history.
 
 Start FastAPI in a backend PowerShell terminal:
 
@@ -29,6 +29,7 @@ uv sync --locked
 Copy-Item .env.example .env
 # Add the configured values to .env locally.
 uv run alembic upgrade head
+uv run alembic check
 uv run uvicorn app.main:app --reload
 ```
 
@@ -47,7 +48,7 @@ corepack pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000) and sign in. Every request carries the Supabase access token through the same-origin Next.js proxy. The backend verifies ownership, validates the current ready resume and selected ready job descriptions on every turn, and saves an immutable source-version snapshot with the answer and citations.
 
-The backend supports authenticated source upload, processing, listing, preview and deletion, plus persisted conversations and grounded turns. PDF uploads are bounded and privately stored; model output uses a validated structured response. Completed-turn responses include available model, token and provider-latency metadata for the authenticated owner. Provider failures and unsafe citations return stable errors without exposing raw provider messages or credentials.
+The backend supports authenticated source upload, processing, listing, preview and deletion, plus persisted conversations and grounded turns. A failed inactive resume replacement can be removed by version while preserving the ready resume and conversation history; whole-source removal remains a separate operation. Each turn accepts up to 40 selected job descriptions, and only one inference turn may be active per conversation. PDF uploads are bounded and privately stored; model output uses a validated structured response. The backend checks model excerpts against selectable page text using pypdf and labels misses or image-only pages unverified. This check validates excerpt provenance, not whether the excerpt semantically supports a claim. Document-specific text must include current-turn evidence references; general advice can be identified as general guidance. JWKS outages return retryable HTTP 503 while invalid tokens remain HTTP 401.
 
 ## Verify providers and run the authenticated browser workflow
 
@@ -63,9 +64,19 @@ For the full browser workflow, keep FastAPI running and use a dedicated empty Su
 .\scripts\run-live-e2e.ps1
 ```
 
-The script starts an isolated frontend on an available loopback port and verifies that an unauthenticated workspace request reaches FastAPI before testing sign-in. It reads optional `TU_USERNAME` and `TU_PASSWORD` values from the root `.env.local` for the Playwright runner; `TU_USERNAME` must be the email registered in the same Supabase project as the configured public URL and key. If either variable is missing, it prompts for the email and securely prompts for the password. These values are masked from the Next.js process and are not included in browser bundles or test output. The test signs in, uploads synthetic PDFs, checks structured answers and citations, changes selected sources, replaces the active resume, and removes created source objects. Its output reports per-turn model, provider and browser latency, and available token counts without printing document text or signed preview URLs. Sanitized proxy request/response diagnostics are saved to `test-results/live-proxy-diagnostics.log`. Use only an empty test workspace: existing sources cause the test to skip so it cannot alter existing documents. The test conversation remains in that test account's history.
+The script starts an isolated frontend on an available loopback port with its own per-run Next build directory, so it can run beside an existing local Next dev server without taking it over. It verifies that an unauthenticated workspace request reaches FastAPI before testing sign-in. It reads optional `TU_USERNAME` and `TU_PASSWORD` values from the root `.env.local` for the Playwright runner; `TU_USERNAME` must be the email registered in the same Supabase project as the configured public URL and key. If either variable is missing, it prompts for the email and securely prompts for the password. These values are masked from the Next.js process and are not included in browser bundles or test output. The test signs in, uploads synthetic PDFs, checks structured answers and citations, changes selected sources, replaces the active resume, and removes created source objects. Its output reports per-turn model, provider and browser latency, and available token counts without printing document text or signed preview URLs. Sanitized proxy request/response diagnostics are saved to `test-results/live-proxy-diagnostics.log`. Use only an empty test workspace: existing sources cause the test to skip so it cannot alter existing documents. The test conversation remains in that test account's history.
 
 Live tests disable Playwright traces, screenshots and video. Do not paste credentials into chat or commit local environment files.
+
+## Run the synthetic AI evaluation
+
+Set `OPENAI_API_KEY` and `OPENAI_MODEL=gpt-6-luna` in `backend/.env`. From `backend/`:
+
+```powershell
+uv run --locked python -m scripts.evaluate_ai --output evaluation-results.local.json
+```
+
+This opt-in run sends four synthetic PDFs for extraction and makes six answer requests using the existing app services. It uses scratch SQLite and in-memory storage. It requires no running app, Supabase account, or S3 credentials. The output file contains the synthetic questions, full answers, deterministic check failures, latency, and available answer token counts. A failed check or setup error produces a nonzero exit code. Keep the local result out of commits. See the [expected outcomes, measured run and manual rubric](docs/evaluation.md).
 
 ## Checks
 
