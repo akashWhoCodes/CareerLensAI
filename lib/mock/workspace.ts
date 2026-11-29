@@ -3,7 +3,7 @@ import { fixtures, getFixture } from "./fixtures";
 import type { Conversation, Preview, SourceKind, SourceVersion, Turn } from "./types";
 import type { ApiResult, SendTurnRequest, UploadSourceRequest } from "../api-contracts";
 import type { WorkspaceAdapter } from "../workspace-adapter";
-import type { WorkspaceSnapshot } from "../workspace-types";
+import { MAX_SELECTED_JOB_DESCRIPTIONS, type WorkspaceSnapshot } from "../workspace-types";
 
 export const MAX_PDF_SIZE = 10 * 1024 * 1024;
 export const MAX_QUESTION_LENGTH = 1500;
@@ -18,9 +18,16 @@ export class MockWorkspace implements WorkspaceAdapter {
   private nextId = 0;
   private resumeVersion = 0;
 
-  private addSource(kind: SourceKind, data: Pick<SourceVersion, "name" | "detail" | "fixture" | "status">, file?: File) {
+  private addSource(
+    kind: SourceKind,
+    data: Pick<SourceVersion, "name" | "detail" | "fixture" | "status">,
+    file?: File,
+    sourceId?: string,
+  ) {
+    const id = `source-${++this.nextId}`;
     const source: SourceVersion = {
-      id: `source-${++this.nextId}`,
+      id,
+      sourceId: sourceId ?? id,
       kind,
       version: kind === "resume" ? ++this.resumeVersion : 1,
       listed: true,
@@ -62,12 +69,15 @@ export class MockWorkspace implements WorkspaceAdapter {
       if (resumes.length && !replaceActiveResume) return { error: "Confirm replacing the active resume before continuing." };
     }
 
+    const activeResume = kind === "resume"
+      ? this.listSources().find((source) => source.kind === "resume" && source.listed)
+      : undefined;
     return {
       value: this.addSource(kind, {
         name: file.name,
         detail: kind === "resume" ? "Resume, local PDF" : "Job description, local PDF",
         status: "processing",
-      }, file),
+      }, file, replaceActiveResume ? activeResume?.sourceId : undefined),
     };
   }
 
@@ -105,9 +115,25 @@ export class MockWorkspace implements WorkspaceAdapter {
     return { value: entry.source };
   }
 
-  async removeSource(id: string): Promise<ApiResult<void>> {
+  async removeSource(sourceId: string): Promise<ApiResult<void>> {
+    const entries = [...this.sources.values()].filter(
+      ({ source }) => source.sourceId === sourceId,
+    );
+    if (!entries.length) return { error: "This source is no longer available." };
+    for (const entry of entries) {
+      if (entry.url) URL.revokeObjectURL(entry.url);
+      entry.url = undefined;
+      entry.file = undefined;
+      entry.source = { ...entry.source, listed: false, status: "removed" };
+    }
+    return { value: undefined };
+  }
+
+  async removeFailedSourceVersion(id: string): Promise<ApiResult<void>> {
     const entry = this.sources.get(id);
-    if (!entry) return { error: "This source is no longer available." };
+    if (!entry || entry.source.status !== "failed") {
+      return { error: "This failed source version is no longer available." };
+    }
     if (entry.url) URL.revokeObjectURL(entry.url);
     entry.url = undefined;
     entry.file = undefined;
@@ -156,6 +182,9 @@ export class MockWorkspace implements WorkspaceAdapter {
     const text = request.question.trim();
     if (!conversation || !text || text.length > MAX_QUESTION_LENGTH) {
       return { error: "Enter a question between 1 and 1,500 characters." };
+    }
+    if (request.jobDescriptionSourceVersionIds.length > MAX_SELECTED_JOB_DESCRIPTIONS) {
+      return { error: `Select up to ${MAX_SELECTED_JOB_DESCRIPTIONS} job descriptions for a turn.` };
     }
     const jobIds = [...new Set(request.jobDescriptionSourceVersionIds)];
     const activeResume = this.listSources().find(({ kind, listed, status }) =>

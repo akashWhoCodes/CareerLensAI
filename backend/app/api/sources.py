@@ -134,12 +134,25 @@ async def preview_source(
     return preview
 
 
-@router.delete("/{version_id}", status_code=204)
+@router.delete("/groups/{source_id}", status_code=204)
 async def delete_source(
+    source_id: UUID,
+    principal: CurrentPrincipal,
+    session: CurrentSession,
+    storage: CurrentStorage,
+) -> None:
+    """Hide and delete every stored version of an owned logical source."""
+    await source_service.delete_source(session, principal, storage, source_id)
+
+
+@router.delete("/versions/{version_id}", status_code=204)
+async def delete_failed_source_version(
     version_id: UUID,
     principal: CurrentPrincipal,
     session: CurrentSession,
     storage: CurrentStorage,
 ) -> None:
-    """Hide and delete every stored version of an owned source."""
-    await source_service.delete_source(session, principal, storage, version_id)
+    """Remove only one failed inactive resume version and its stored object."""
+    await source_service.delete_failed_source_version(
+        session, principal, storage, version_id
+    )

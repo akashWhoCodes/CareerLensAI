@@ -59,6 +59,30 @@ test("live workspace uses the ready replacement resume for new turns", async () 
   }
 });
 
+test("live workspace rejects oversized job selections before making API requests", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestCount = 0;
+  globalThis.fetch = async () => {
+    requestCount += 1;
+    return Response.json({});
+  };
+  const workspace = new LiveWorkspace(async () => "synthetic-access-token");
+  try {
+    const result = await workspace.sendTurn("conversation", {
+      clientTurnId: crypto.randomUUID(),
+      question: "Assess these jobs.",
+      resumeSourceVersionId: "resume",
+      jobDescriptionSourceVersionIds: Array.from({ length: 41 }, (_, index) => `job-${index}`),
+    });
+
+    expect(result.error).toContain("up to 40 job descriptions");
+    expect(requestCount).toBe(0);
+  } finally {
+    workspace.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("each turn snapshots its selected sources and requires the active ready resume", async () => {
   const mock = new MockWorkspace();
   try {
@@ -135,7 +159,7 @@ test("each turn snapshots its selected sources and requires the active ready res
       expect(priorFit.assessment.findings[0]?.citations.some(({ sourceId }) => sourceId === resume!.id)).toBe(true);
     }
 
-    await mock.removeSource(replacement.value!.id);
+    await mock.removeSource(replacement.value!.sourceId);
     const missingActiveResume = await mock.sendTurn(chat.id, {
       clientTurnId: crypto.randomUUID(),
       question: "Continue without an active resume",
@@ -143,6 +167,26 @@ test("each turn snapshots its selected sources and requires the active ready res
       jobDescriptionSourceVersionIds: [],
     }, { simulateFailure: false });
     expect(missingActiveResume).toHaveProperty("error");
+  } finally {
+    mock.dispose();
+  }
+});
+
+test("mock workspace rejects a job selection beyond the shared limit", async () => {
+  const mock = new MockWorkspace();
+  try {
+    const sources = await mock.loadSamples();
+    const resume = sources.find(({ kind }) => kind === "resume");
+    expect(resume).toBeDefined();
+    const conversation = mock.createConversation();
+    const result = await mock.sendTurn(conversation.id, {
+      clientTurnId: crypto.randomUUID(),
+      question: "Assess these jobs.",
+      resumeSourceVersionId: resume!.id,
+      jobDescriptionSourceVersionIds: Array.from({ length: 41 }, (_, index) => `job-${index}`),
+    }, { simulateFailure: false });
+
+    expect(result.error).toContain("up to 40 job descriptions");
   } finally {
     mock.dispose();
   }

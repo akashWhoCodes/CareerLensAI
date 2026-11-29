@@ -1,5 +1,6 @@
 import type { ApiResult, SendTurnRequest, UploadSourceRequest } from "../api-contracts";
 import type { WorkspaceAdapter } from "../workspace-adapter";
+import { MAX_SELECTED_JOB_DESCRIPTIONS } from "../workspace-types";
 import type {
   Answer,
   Conversation,
@@ -12,6 +13,7 @@ import type {
 
 interface ApiSourceVersion {
   id: string;
+  source_id: string;
   kind: "resume" | "job_description";
   name: string;
   version: number;
@@ -50,7 +52,8 @@ const errorMessages: Record<string, string> = {
   active_resume_required: "Add and wait for a ready active resume before asking a question.",
   stale_resume: "The active resume changed. Review Sources and retry.",
   stale_job_selection: "One or more selected job descriptions are unavailable. Review Sources.",
-  turn_in_progress: "This question is still being answered. Wait a moment and retry.",
+  turn_in_progress: "Another question is being answered. Wait a moment and retry.",
+  identity_provider_unavailable: "Authentication is temporarily unavailable. Please retry.",
   unverifiable_answer: "The answer could not be verified. Please retry.",
   inference_unavailable: "The answer could not be generated. Please retry.",
   source_not_found: "This source is unavailable.",
@@ -131,13 +134,25 @@ export class LiveWorkspace implements WorkspaceAdapter {
     return { value: this.rememberSource(result.value) };
   }
 
-  async removeSource(id: string): Promise<ApiResult<void>> {
-    const result = await this.request<void>(`api/v1/sources/${id}`, { method: "DELETE" });
+  async removeSource(sourceId: string): Promise<ApiResult<void>> {
+    const result = await this.request<void>(`api/v1/sources/groups/${sourceId}`, {
+      method: "DELETE",
+    });
     if (result.error) return { error: result.error };
-    const previous = this.sources.get(id);
-    if (previous) {
-      this.sources.set(id, { ...previous, listed: false, status: "removed" });
+    for (const [id, source] of this.sources) {
+      if (source.sourceId === sourceId) {
+        this.sources.set(id, { ...source, listed: false, status: "removed" });
+      }
     }
+    return { value: undefined };
+  }
+
+  async removeFailedSourceVersion(id: string): Promise<ApiResult<void>> {
+    const result = await this.request<void>(`api/v1/sources/versions/${id}`, {
+      method: "DELETE",
+    });
+    if (result.error) return { error: result.error };
+    this.sources.delete(id);
     return { value: undefined };
   }
 
@@ -153,6 +168,9 @@ export class LiveWorkspace implements WorkspaceAdapter {
     id: string,
     request: SendTurnRequest,
   ): Promise<ApiResult<Conversation>> {
+    if (request.jobDescriptionSourceVersionIds.length > MAX_SELECTED_JOB_DESCRIPTIONS) {
+      return { error: `Select up to ${MAX_SELECTED_JOB_DESCRIPTIONS} job descriptions for a turn.` };
+    }
     const created = await this.request<ApiConversation>("api/v1/conversations", {
       method: "POST",
       body: JSON.stringify({ id }),
@@ -230,6 +248,7 @@ export class LiveWorkspace implements WorkspaceAdapter {
           : "processing";
     return {
       id: source.id,
+      sourceId: source.source_id,
       name: source.name,
       version: source.version,
       kind: source.kind === "job_description" ? "job" : "resume",

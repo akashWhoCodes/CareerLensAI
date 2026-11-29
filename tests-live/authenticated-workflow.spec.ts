@@ -214,7 +214,7 @@ test("sign-in, PDF processing, grounded turns, citations, and source cleanup", a
     for (const name of names) {
       if (!name) throw new Error("Refusing orphan cleanup because a fixture name was unavailable.");
       const row = existingSources.filter({ hasText: name });
-      await page.getByRole("button", { name: `Remove ${name}` }).click();
+      await page.getByRole("button", { name: `Remove all versions of ${name}` }).click();
       await expect(row).toHaveCount(0);
     }
   }
@@ -287,7 +287,7 @@ test("sign-in, PDF processing, grounded turns, citations, and source cleanup", a
       if (await closePreview.count()) await closePreview.click();
     }
     for (const name of createdSources.reverse()) {
-      const remove = page.getByRole("button", { name: `Remove ${name}` });
+      const remove = page.getByRole("button", { name: `Remove all versions of ${name}` });
       if (await remove.count()) {
         const row = page.locator(".source-row").filter({ hasText: name });
         await remove.click();

@@ -355,6 +355,31 @@ async def _claim_turn(
                 selected_job_ids=tuple(job_ids),
             )
 
+        processing_turns = await session.scalars(
+            select(Turn)
+            .where(
+                Turn.conversation_id == conversation_id,
+                Turn.status == "processing",
+            )
+            .with_for_update()
+        )
+        now = utcnow()
+        for active_turn in processing_turns:
+            started_at = active_turn.processing_started_at
+            if started_at is not None and started_at.tzinfo is None:
+                started_at = started_at.replace(tzinfo=UTC)
+            if started_at is not None and now - started_at < timedelta(
+                seconds=settings.processing_lease_seconds
+            ):
+                raise TurnConflictError(
+                    "turn_in_progress",
+                    "Another question is still being answered. Retry shortly.",
+                )
+            active_turn.status = "failed"
+            active_turn.error_code = "processing_lease_expired"
+            active_turn.processing_attempt_id = None
+            active_turn.processing_started_at = None
+
         versions = await _validate_current_sources(
             session,
             principal,
@@ -372,7 +397,6 @@ async def _claim_turn(
             )
             + 1
         )
-        now = utcnow()
         attempt_id = uuid4()
         turn = Turn(
             conversation_id=conversation_id,
@@ -572,7 +596,24 @@ async def _make_inference_request(
 def _source_evidence(version: DocumentVersion) -> list[EvidenceRecord]:
     """Convert normalized stored content to version-qualified evidence IDs."""
     try:
-        processed = ProcessedDocumentV1.model_validate(version.processed_document)
+        stored_document = version.processed_document
+        verification_value = (
+            stored_document.get("evidence_verification", {})
+            if isinstance(stored_document, dict)
+            else {}
+        )
+        verification = (
+            verification_value if isinstance(verification_value, dict) else {}
+        )
+        processed = ProcessedDocumentV1.model_validate(
+            {
+                key: value
+                for key, value in stored_document.items()
+                if key != "evidence_verification"
+            }
+            if isinstance(stored_document, dict)
+            else stored_document
+        )
     except (ValidationError, TypeError) as error:
         raise TurnConflictError(
             "source_unavailable", "A selected source has no usable processed evidence."
@@ -612,6 +653,10 @@ def _source_evidence(version: DocumentVersion) -> list[EvidenceRecord]:
             if page.normalized_text.strip()
         ]
     kind = processed.document_kind
+    raw_item_statuses = verification.get("items", {})
+    item_statuses = raw_item_statuses if isinstance(raw_item_statuses, dict) else {}
+    raw_item_reasons = verification.get("reasons", {})
+    item_reasons = raw_item_reasons if isinstance(raw_item_reasons, dict) else {}
     return [
         EvidenceRecord(
             id=f"{version.id}:{item_id}",
@@ -621,6 +666,12 @@ def _source_evidence(version: DocumentVersion) -> list[EvidenceRecord]:
             text=text[:1500],
             excerpt=excerpt[:800],
             importance=importance,
+            verification_status=(
+                "verified_text"
+                if item_statuses.get(item_id) == "verified_text"
+                else "unverified"
+            ),
+            verification_reason=item_reasons.get(item_id) or "not_checked",
         )
         for item_id, text, excerpt, page, importance in items
     ]
@@ -639,6 +690,8 @@ def _evidence_cost(item: EvidenceRecord) -> int:
                     "text": item.text,
                     "excerpt": item.excerpt,
                     "importance": item.importance,
+                    "verification_status": item.verification_status,
+                    "verification_reason": item.verification_reason,
                 },
                 ensure_ascii=False,
             )
@@ -663,21 +716,39 @@ def _resolve_answer(
     def citations(ids: Sequence[str]) -> list[dict[str, Any]]:
         if len(ids) != len(set(ids)) or any(item_id not in by_id for item_id in ids):
             raise UnverifiableAnswerError()
-        seen: set[tuple[str, int]] = set()
+        citation_indexes: dict[tuple[str, int], int] = {}
         resolved: list[dict[str, Any]] = []
         for item_id in ids:
             item = by_id[item_id]
             citation = (str(item.source_version_id), item.page_number)
-            if citation not in seen:
-                seen.add(citation)
-                resolved.append({"sourceId": citation[0], "page": citation[1]})
+            existing_index = citation_indexes.get(citation)
+            if existing_index is None:
+                citation_indexes[citation] = len(resolved)
+                resolved.append(
+                    {
+                        "sourceId": citation[0],
+                        "page": citation[1],
+                        "verificationStatus": item.verification_status,
+                        "verificationReason": item.verification_reason,
+                    }
+                )
+            elif item.verification_status == "unverified":
+                resolved[existing_index]["verificationStatus"] = "unverified"
+                resolved[existing_index]["verificationReason"] = (
+                    item.verification_reason
+                )
         return resolved
 
     if draft.kind == "text":
-        if draft.assessments:
+        if (
+            draft.assessments
+            or (draft.grounding_basis == "document_evidence" and not draft.evidence_ids)
+            or (draft.grounding_basis == "general_guidance" and draft.evidence_ids)
+        ):
             raise UnverifiableAnswerError()
         answer: dict[str, Any] = {
             "kind": "text",
+            "groundingBasis": draft.grounding_basis,
             "heading": draft.heading,
             "intro": draft.intro,
         }
@@ -688,7 +759,11 @@ def _resolve_answer(
             answer["citations"] = resolved
         return answer
 
-    if draft.evidence_ids or not selected_job_ids:
+    if (
+        draft.grounding_basis != "document_evidence"
+        or draft.evidence_ids
+        or not selected_job_ids
+    ):
         raise UnverifiableAnswerError()
     if draft.kind == "fit" and len(selected_job_ids) != 1:
         raise UnverifiableAnswerError()
@@ -744,6 +819,7 @@ def _resolve_answer(
         )
     answer = {
         "kind": draft.kind,
+        "groundingBasis": "document_evidence",
         "heading": draft.heading,
         "intro": draft.intro,
     }

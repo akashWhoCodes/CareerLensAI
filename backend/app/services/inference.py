@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from openai import AsyncOpenAI, OpenAIError
@@ -29,6 +29,8 @@ class EvidenceRecord:
     text: str
     excerpt: str
     importance: str | None = None
+    verification_status: Literal["verified_text", "unverified"] = "unverified"
+    verification_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,19 @@ and do not invent a numeric score. Interview preparation may suggest questions,
 but must not invent a candidate story. Every evidence_ids value must exactly match
 an ID in the current evidence array. Never cite an item from history.
 
+Each evidence item has a verification_status. verified_text means its excerpt was
+found in selectable PDF text using normalized whitespace and Unicode. unverified
+means pypdf could not confirm the excerpt, including image-only pages or extraction
+limitations. Never describe unverified text as independently verified; qualify it
+when it supports a document-specific claim. Citation provenance checks confirm
+only that an ID maps to current selected source evidence and a page, not that the
+claim is semantically entailed by that evidence. For text answers, use
+document_evidence when making candidate- or document-specific factual claims and
+include evidence IDs. Use general_guidance only for advice that does not assert
+facts about the candidate or their documents, and include no evidence IDs.
+Set grounding_basis to document_evidence for fit and comparison answers and to
+the appropriate basis for every text answer.
+
 Return concise, useful structured output. Use kind=fit for one-role assessments,
 kind=comparison for multiple-role assessments, and kind=text for conversational
 guidance. For a fit or comparison, include one assessment per selected job version
@@ -125,6 +140,8 @@ class OpenAIConversationInference:
                 "text": item.text,
                 "excerpt": item.excerpt,
                 "importance": item.importance,
+                "verification_status": item.verification_status,
+                "verification_reason": item.verification_reason,
             }
             for item in request.evidence
         ]

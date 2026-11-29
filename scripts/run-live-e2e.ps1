@@ -5,6 +5,7 @@ $server = $null
 $ownsFrontendPort = $false
 $livePort = $null
 $liveBaseUrl = $null
+$liveDistDirName = $null
 $stdoutLog = Join-Path $env:TEMP "careerlens-live-e2e-$PID.stdout.log"
 $stderrLog = Join-Path $env:TEMP "careerlens-live-e2e-$PID.stderr.log"
 $probeBody = Join-Path $env:TEMP "careerlens-live-e2e-$PID-probe.json"
@@ -98,7 +99,9 @@ try {
   $env:NEXT_PUBLIC_WORKSPACE_MODE = "live"
   $livePort = Get-FreeLoopbackPort
   $liveBaseUrl = "http://127.0.0.1:$livePort"
+  $liveDistDirName = ".next-live-e2e-$PID"
   $env:CAREERLENS_LIVE_BASE_URL = $liveBaseUrl
+  $env:CAREERLENS_NEXT_DIST_DIR = $liveDistDirName
   Write-Host "Starting isolated live frontend on port $livePort."
 
   $server = Start-Process -FilePath "node" `
@@ -163,6 +166,7 @@ try {
   Remove-Item Env:NEXT_PUBLIC_WORKSPACE_MODE -ErrorAction SilentlyContinue
   Remove-Item Env:CAREERLENS_LIVE_BASE_URL -ErrorAction SilentlyContinue
   Remove-Item Env:CAREERLENS_LIVE_SERVER_READY -ErrorAction SilentlyContinue
+  Remove-Item Env:CAREERLENS_NEXT_DIST_DIR -ErrorAction SilentlyContinue
   if ($server) {
     $server.Refresh()
     if (-not $server.HasExited) {
@@ -179,6 +183,36 @@ try {
           Stop-Process -Id $listenerProcess.Id -Force -ErrorAction SilentlyContinue
         }
       }
+    }
+  }
+  if ($liveDistDirName) {
+    $repoPath = [System.IO.Path]::GetFullPath($repoRoot).TrimEnd('\')
+    $distPath = [System.IO.Path]::GetFullPath((Join-Path $repoPath $liveDistDirName))
+    $repoPrefix = $repoPath + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $distPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        [System.IO.Path]::GetFileName($distPath) -notmatch '^\.next-live-e2e-\d+$') {
+      throw "Refusing to remove an unexpected live test build directory."
+    }
+    $tsconfigPath = Join-Path $repoPath "tsconfig.json"
+    if (Test-Path -LiteralPath $tsconfigPath) {
+      $tsconfigText = [System.IO.File]::ReadAllText($tsconfigPath)
+      $escapedDistName = [regex]::Escape($liveDistDirName)
+      $generatedInclude = "(?m)^[ \t]*`"$escapedDistName/(?:dev/)?types/\*\*/\*\.ts`",?\r?\n"
+      $tsconfigText = [regex]::Replace($tsconfigText, $generatedInclude, "")
+      [System.IO.File]::WriteAllText($tsconfigPath, $tsconfigText)
+    }
+    $nextEnvPath = Join-Path $repoPath "next-env.d.ts"
+    if (Test-Path -LiteralPath $nextEnvPath) {
+      $nextEnvText = [System.IO.File]::ReadAllText($nextEnvPath)
+      $nextEnvText = $nextEnvText.Replace(
+        "./$liveDistDirName/types/routes.d.ts", "./.next/types/routes.d.ts"
+      ).Replace(
+        "./$liveDistDirName/types/root-params.d.ts", "./.next/types/root-params.d.ts"
+      )
+      [System.IO.File]::WriteAllText($nextEnvPath, $nextEnvText)
+    }
+    if (Test-Path -LiteralPath $distPath) {
+      Remove-Item -LiteralPath $distPath -Recurse -Force
     }
   }
   Write-SanitizedProxyDiagnostics

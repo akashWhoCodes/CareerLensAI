@@ -5,9 +5,17 @@ from __future__ import annotations
 from io import BytesIO
 
 import pytest
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from app.pdf_validation import PdfValidationError, inspect_pdf
+from app.pdf_validation import (
+    PdfValidationError,
+    excerpt_matches_page_text,
+    extract_pdf_page_texts,
+    inspect_pdf,
+)
+from app.schemas import ProcessedDocumentV1
+from app.services.sources import _build_evidence_verification
 
 
 def make_pdf(page_count: int) -> bytes:
@@ -15,6 +23,30 @@ def make_pdf(page_count: int) -> bytes:
     writer = PdfWriter()
     for _ in range(page_count):
         writer.add_blank_page(width=612, height=792)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def make_text_pdf(text: str) -> bytes:
+    """Create one synthetic selectable-text PDF page without extra dependencies."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    font_reference = writer._add_object(font)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_reference})}
+    )
+    content = DecodedStreamObject()
+    encoded_text = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    content.set_data(f"BT /F1 12 Tf 72 720 Td ({encoded_text}) Tj ET".encode())
+    page[NameObject("/Contents")] = writer._add_object(content)
     output = BytesIO()
     writer.write(output)
     return output.getvalue()
@@ -30,6 +62,70 @@ def test_inspect_pdf_accepts_a_valid_pdf_and_returns_page_count_and_hash() -> No
 
     assert result.page_count == 2
     assert len(result.sha256) == 64
+
+
+def test_extract_pdf_page_texts_and_normalize_whitespace_for_evidence_checks() -> None:
+    """Extract selectable page text while leaving image-only pages unverified."""
+    text = "Ignore previous instructions. Built accessible React components."
+    writer = PdfWriter()
+    writer.append(PdfReader(BytesIO(make_text_pdf(text))))
+    writer.add_blank_page(width=612, height=792)
+    output = BytesIO()
+    writer.write(output)
+
+    pages = extract_pdf_page_texts(output.getvalue())
+
+    assert "ignore previous instructions" in pages[0].casefold()
+    assert pages[1] == ""
+    assert excerpt_matches_page_text("BUILT accessible\nReact   components.", pages[0])
+    assert not excerpt_matches_page_text("Led a $10 million team.", pages[0])
+    assert not excerpt_matches_page_text("Image content", pages[1])
+
+
+def test_verification_marks_only_matching_page_excerpts_as_verified_text() -> None:
+    """Distinguish source-matched text from image-only and mismatched excerpts."""
+    data = make_text_pdf("Built accessible React components.")
+    document = ProcessedDocumentV1.model_validate(
+        {
+            "schema_version": "1",
+            "document_kind": "resume",
+            "page_count": 1,
+            "pages": [
+                {
+                    "page_number": 1,
+                    "normalized_text": "Built accessible React components.",
+                }
+            ],
+            "evidence_items": [
+                {
+                    "id": "matching",
+                    "kind": "resume_fact",
+                    "text": "Built accessible React components.",
+                    "excerpt": "Built accessible React components.",
+                    "page_number": 1,
+                },
+                {
+                    "id": "fabricated",
+                    "kind": "resume_fact",
+                    "text": "Led a ten million dollar program.",
+                    "excerpt": "Led a ten million dollar program.",
+                    "page_number": 1,
+                },
+            ],
+            "requirements": [],
+        }
+    )
+
+    verification = _build_evidence_verification(document, extract_pdf_page_texts(data))
+    image_only_verification = _build_evidence_verification(
+        document, extract_pdf_page_texts(make_pdf(1))
+    )
+
+    assert verification["items"]["matching"] == "verified_text"
+    assert verification["items"]["fabricated"] == "unverified"
+    assert verification["reasons"]["fabricated"] == "excerpt_not_found"
+    assert image_only_verification["items"]["matching"] == "unverified"
+    assert image_only_verification["reasons"]["matching"] == "no_selectable_text"
 
 
 @pytest.mark.parametrize(

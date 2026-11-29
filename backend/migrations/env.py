@@ -54,7 +54,9 @@ def do_run_migrations(connection: Connection) -> None:
 
 def run_migrations_online() -> None:
     """Apply migrations through a short-lived synchronous SQLAlchemy engine."""
-    connectable = create_engine(database_url, poolclass=pool.NullPool)
+    connectable = create_engine(
+        database_url, poolclass=pool.NullPool, hide_parameters=True
+    )
     try:
         with connectable.connect() as connection:
             do_run_migrations(connection)

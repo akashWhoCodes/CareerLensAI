@@ -15,7 +15,8 @@ export interface WorkspaceAdapter {
   readConversation(id: string): Promise<Conversation | undefined>;
   addFile(request: UploadSourceRequest): Promise<ApiResult<SourceVersion>>;
   processSource(id: string, simulateFailure?: boolean): Promise<ApiResult<SourceVersion>>;
-  removeSource(id: string): Promise<ApiResult<void>>;
+  removeSource(sourceId: string): Promise<ApiResult<void>>;
+  removeFailedSourceVersion(id: string): Promise<ApiResult<void>>;
   previewSource(id: string): Promise<ApiResult<Preview>>;
   sendTurn(
     id: string,

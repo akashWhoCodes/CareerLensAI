@@ -10,6 +10,7 @@ test("opens an empty two-pane workspace and loads synthetic sources", async ({ p
   await expect(page.getByText("Mock mode", { exact: true })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Sources" })).toBeVisible();
   await expect(page.getByRole("main", { name: "Conversation" })).toBeVisible();
+  await expect(page.getByText(/Select up to 40 job descriptions/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Ask a question" })).toBeDisabled();
   await page.getByRole("button", { name: "Load sample documents" }).click();
   await expect(page.getByRole("checkbox", { name: "Frontend Engineer" })).toBeChecked();
@@ -71,12 +72,35 @@ test("keeps historical citation references when a document is removed", async ({
   await page.getByRole("button", { name: "Load sample documents" }).click();
   await page.getByRole("button", { name: "Assess my fit" }).click();
   await expect(page.getByRole("heading", { name: "Fit for Frontend Engineer", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Remove Frontend Engineer" }).click();
+  await page.getByRole("button", { name: "Remove all versions of Frontend Engineer" }).click();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your next move starts here." })).toBeVisible();
   await page.getByRole("button", { name: /Assess my fit.*Frontend Engineer/i }).click();
   await expect(page.getByRole("heading", { name: "Fit for Frontend Engineer", exact: true })).toBeVisible();
   await expect(page.locator(".citation-unavailable").filter({ hasText: /Frontend Engineer.*unavailable/ }).first()).toBeVisible();
+});
+
+test("removing a failed resume replacement preserves the active resume", async ({ page }) => {
+  await page.getByRole("button", { name: "Load sample documents" }).click();
+  await page.locator(".mock-menu summary").click();
+  await page.getByRole("button", { name: "Simulate next processing failure" }).click();
+  await page.getByRole("button", { name: "Add sources" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add sources" });
+  await dialog.getByLabel("PDF file").setInputFiles({
+    name: "Failed replacement.pdf",
+    mimeType: "application/pdf",
+    buffer: await readFile("public/fixtures/maya-chen-resume.pdf"),
+  });
+  await dialog.getByRole("checkbox", { name: /Replace the active resume/ }).check();
+  await dialog.getByRole("button", { name: "Add PDF" }).click();
+
+  const failedRow = page.locator(".source-row").filter({ hasText: "Failed replacement.pdf" });
+  await expect(failedRow.getByText("Failed", { exact: true })).toBeVisible();
+  await failedRow.getByRole("button", { name: "Remove failed version Failed replacement.pdf" }).click();
+
+  await expect(failedRow).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Preview Maya Chen.*Resume/ })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Ask a question" })).toBeEnabled();
 });
 
 test("validates upload and recovers a send failure without duplicating the turn", async ({ page }) => {
@@ -252,7 +276,7 @@ test("always includes a ready resume and permits a resume-only conversation", as
 
 test("blocks new inference after the active resume is deleted", async ({ page }) => {
   await page.getByRole("button", { name: "Load sample documents" }).click();
-  await page.getByRole("button", { name: /Remove Maya Chen.*Resume/ }).click();
+  await page.getByRole("button", { name: /Remove all versions of Maya Chen/ }).click();
   await expect(page.getByRole("textbox", { name: "Ask a question" })).toBeDisabled();
   await expect(page.locator(".composer-context")).toContainText("Resume required + 1 job description");
   await expect(page.locator(".composer-context")).toContainText("Add a ready resume to enable chat.");

@@ -1,6 +1,7 @@
 import { FileText, History, LockKeyhole, PanelLeftClose, Plus, RotateCw, X } from "lucide-react";
 import type { MouseEvent } from "react";
 import type { Conversation, SourceVersion } from "@/lib/mock/types";
+import { MAX_SELECTED_JOB_DESCRIPTIONS } from "@/lib/workspace-types";
 import { Button } from "./ui/button";
 
 interface SourcePanelProps {
@@ -13,7 +14,8 @@ interface SourcePanelProps {
   onOpenChat: (id: string) => void;
   onToggle: (id: string) => void;
   onPreview: (id: string, trigger: HTMLElement) => void;
-  onRemove: (id: string) => void;
+  onRemove: (sourceId: string) => void;
+  onRemoveFailedVersion: (id: string) => void;
   onRetry: (id: string) => void;
   sourceErrors?: Readonly<Record<string, string>>;
   onCollapse?: () => void;
@@ -21,20 +23,26 @@ interface SourcePanelProps {
 
 export function SourcePanel({
   sources, history, activeId, selectedIds, onAdd, onNew, onOpenChat, onToggle,
-  onPreview, onRemove, onRetry, sourceErrors = {}, onCollapse,
+  onPreview, onRemove, onRemoveFailedVersion, onRetry, sourceErrors = {}, onCollapse,
 }: SourcePanelProps) {
   const resume = sources.filter(({ kind }) => kind === "resume");
   const jobs = sources.filter(({ kind }) => kind === "job");
+  const selectedJobCount = selectedIds.filter((id) => jobs.some((job) => job.id === id)).length;
   const panelKind = onCollapse ? "desktop" : "mobile";
 
   function sourceRow(source: SourceVersion) {
     const ready = source.status === "ready";
+    const failedResumeReplacement = source.kind === "resume"
+      && source.status === "failed"
+      && sources.some((candidate) => candidate.sourceId === source.sourceId
+        && candidate.status === "ready" && candidate.listed);
     return (
       <li key={source.id} className={`source-row ${selectedIds.includes(source.id) ? "source-selected" : ""}`}>
         <div className="source-row-content">
           {source.kind === "job" ? (
             <label className="source-check">
-              <input type="checkbox" checked={selectedIds.includes(source.id)} disabled={!ready}
+              <input type="checkbox" checked={selectedIds.includes(source.id)}
+                disabled={!ready || (!selectedIds.includes(source.id) && selectedJobCount >= MAX_SELECTED_JOB_DESCRIPTIONS)}
                 aria-label={source.name} aria-describedby={`${panelKind}-source-selection-note`}
                 onChange={() => onToggle(source.id)} />
             </label>
@@ -71,8 +79,14 @@ export function SourcePanel({
               <Button variant="ghost" className="source-action" aria-label={`Retry ${source.name}`} title="Retry processing"
                 onClick={() => onRetry(source.id)}><RotateCw /></Button>
             )}
-            <Button variant="ghost" className="source-action" aria-label={`Remove ${source.name}`} title="Remove source"
-              onClick={() => onRemove(source.id)}><X /></Button>
+            <Button variant="ghost" className="source-action"
+              aria-label={failedResumeReplacement
+                ? `Remove failed version ${source.name}`
+                : `Remove all versions of ${source.name}`}
+              title={failedResumeReplacement ? "Remove failed version" : "Remove all versions"}
+              onClick={() => failedResumeReplacement
+                ? onRemoveFailedVersion(source.id)
+                : onRemove(source.sourceId)}><X /></Button>
           </div>
         </div>
       </li>
@@ -93,7 +107,7 @@ export function SourcePanel({
         <Button onClick={onAdd} className="w-full justify-start bg-surface"><Plus /> Add sources</Button>
       </div>
       <p className="source-selection-note" id={`${panelKind}-source-selection-note`}>
-        Selected job descriptions will be used for your next message. Earlier answers keep their original source versions.
+        Select up to {MAX_SELECTED_JOB_DESCRIPTIONS} job descriptions for a turn. Earlier answers keep their original source versions.
       </p>
       <div className="source-groups">
         <section aria-labelledby={onCollapse ? "desktop-resume" : "drawer-resume"}>

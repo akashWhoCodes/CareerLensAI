@@ -9,6 +9,7 @@ import { MAX_QUESTION_LENGTH, MockWorkspace } from "@/lib/mock/workspace";
 import type { Conversation, Preview, SourceKind, SourceVersion } from "@/lib/mock/types";
 import type { SendTurnRequest } from "@/lib/api-contracts";
 import type { WorkspaceAdapter } from "@/lib/workspace-adapter";
+import { MAX_SELECTED_JOB_DESCRIPTIONS } from "@/lib/workspace-types";
 import { SourcePanel } from "./source-panel";
 import { PreviewDialog, UploadDialog } from "./source-dialogs";
 import { ChatAnswer } from "./chat-answer";
@@ -124,7 +125,13 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
   function toggleJob(id: string) {
     const source = allSources.get(id);
     if (source?.kind !== "job" || !source.listed || source.status !== "ready") return;
-    setSelectedJobs((jobs) => jobs.includes(id) ? jobs.filter((jobId) => jobId !== id) : [...jobs, id]);
+    if (selectedJobs.includes(id)) {
+      setSelectedJobs((jobs) => jobs.filter((jobId) => jobId !== id));
+    } else if (selectedJobs.length >= MAX_SELECTED_JOB_DESCRIPTIONS) {
+      setAnnouncement(`Select up to ${MAX_SELECTED_JOB_DESCRIPTIONS} job descriptions for a turn.`);
+    } else {
+      setSelectedJobs((jobs) => [...jobs, id]);
+    }
   }
 
   function focusSourceSelection(kind: "desktop" | "mobile") {
@@ -175,22 +182,40 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
   async function addFile(kind: SourceKind, file: File, replace: boolean) {
     const { value, error: failure } = await workspace.addFile({ kind, file, replaceActiveResume: replace });
     if (!value) return failure;
-    if (kind === "job") setSelectedJobs((ids) => [...ids, value.id]);
+    if (kind === "job") {
+      setSelectedJobs((ids) => ids.length >= MAX_SELECTED_JOB_DESCRIPTIONS
+        ? ids
+        : [...ids, value.id]);
+    }
     setUploadOpen(false);
     const fail = failNextUpload.current;
     failNextUpload.current = false;
     await processSource(value.id, fail);
   }
 
-  async function removeSource(id: string) {
-    const { error: failure } = await workspace.removeSource(id);
+  async function removeSource(sourceId: string) {
+    const removedVersionIds = workspace.listSources()
+      .filter((source) => source.sourceId === sourceId)
+      .map((source) => source.id);
+    const { error: failure } = await workspace.removeSource(sourceId);
+    if (failure) {
+      setAnnouncement(failure);
+      return;
+    }
+    setSelectedJobs((ids) => ids.filter((jobId) => !removedVersionIds.includes(jobId)));
+    syncSources();
+    setAnnouncement("Source and all versions removed.");
+  }
+
+  async function removeFailedSourceVersion(id: string) {
+    const { error: failure } = await workspace.removeFailedSourceVersion(id);
     if (failure) {
       setAnnouncement(failure);
       return;
     }
     setSelectedJobs((ids) => ids.filter((jobId) => jobId !== id));
     syncSources();
-    setAnnouncement("Source removed.");
+    setAnnouncement("Failed resume version removed.");
   }
 
   async function openPreview(id: string, trigger: HTMLElement, page?: number) {
@@ -255,6 +280,7 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
     onToggle: toggleJob,
     onPreview: openPreview,
     onRemove: removeSource,
+    onRemoveFailedVersion: removeFailedSourceVersion,
     onRetry: processSource,
     sourceErrors,
   };

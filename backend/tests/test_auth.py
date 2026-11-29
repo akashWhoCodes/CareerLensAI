@@ -11,6 +11,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.auth import AuthenticationError, JwtAuthenticator
+from app.errors import IdentityProviderUnavailableError
 from app.settings import Settings
 
 
@@ -94,3 +95,42 @@ async def test_jwt_authenticator_rejects_wrong_audience(
 
     with pytest.raises(AuthenticationError):
         await authenticator.authenticate(token(private_key, audience="admin"))
+
+
+@pytest.mark.asyncio
+async def test_jwks_network_failure_is_distinguished_from_invalid_token(
+    signing_key: tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Treat JWKS endpoint connectivity as a retryable provider outage."""
+    from jwt.exceptions import PyJWKClientConnectionError
+
+    authenticator = JwtAuthenticator(settings())
+
+    def unavailable(_token: str) -> object:
+        raise PyJWKClientConnectionError("private endpoint detail")
+
+    monkeypatch.setattr(authenticator._jwks, "get_signing_key_from_jwt", unavailable)
+
+    with pytest.raises(IdentityProviderUnavailableError):
+        await authenticator.authenticate(token(signing_key[0]))
+
+
+def test_jwks_keys_use_bounded_set_cache_without_per_key_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Avoid indefinite per-key caching while keeping the bounded set cache."""
+    from app import auth as auth_module
+
+    client_constructor = auth_module.PyJWKClient
+    arguments: dict[str, object] = {}
+
+    def capture_client(uri: str, **kwargs: object) -> object:
+        arguments.update(kwargs)
+        return client_constructor(uri, **kwargs)
+
+    monkeypatch.setattr(auth_module, "PyJWKClient", capture_client)
+    JwtAuthenticator(settings())
+
+    assert arguments["cache_keys"] is False
+    assert arguments["lifespan"] == 300
