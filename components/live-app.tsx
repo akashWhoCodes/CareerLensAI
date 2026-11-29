@@ -31,14 +31,21 @@ export function LiveApp() {
     return () => subscription.unsubscribe();
   }, [client]);
 
+  const userId = session?.user.id;
   const workspace = useMemo(() => {
     if (!client) return undefined;
     return new LiveWorkspace(async () => {
       const { data, error } = await client.auth.getSession();
-      if (error || !data.session?.access_token) throw new Error("Sign in again to continue.");
+      if (
+        error
+        || !data.session?.access_token
+        || data.session.user.id !== userId
+      ) {
+        throw new Error("Sign in again to continue.");
+      }
       return data.session.access_token;
     });
-  }, [client]);
+  }, [client, userId]);
 
   if (!ready) return <p className="auth-loading" role="status">Loading your sign-in session…</p>;
   if (configurationError) {
@@ -49,6 +56,7 @@ export function LiveApp() {
   }
   return (
     <Workspace
+      key={session.user.id}
       adapter={workspace}
       onSignOut={() => { void client.auth.signOut({ scope: "local" }); }}
     />

@@ -65,10 +65,15 @@ export class LiveWorkspace implements WorkspaceAdapter {
   readonly mode = "live" as const;
   private readonly sources = new Map<string, SourceVersion>();
   private readonly conversations = new Map<string, Conversation>();
+  private readonly persistedConversationIds = new Set<string>();
+  private readonly processing = new Set<string>();
 
   constructor(private readonly getAccessToken: () => Promise<string>) {}
 
   async initialize(): Promise<WorkspaceSnapshot> {
+    this.sources.clear();
+    this.conversations.clear();
+    this.persistedConversationIds.clear();
     const result = await this.request<ApiWorkspace>("api/v1/workspace");
     if (!result.value) throw new Error(result.error);
     const sources = result.value.sources.map((source) => this.mapSource(source));
@@ -77,7 +82,10 @@ export class LiveWorkspace implements WorkspaceAdapter {
       turns: [],
     }));
     sources.forEach((source) => this.sources.set(source.id, source));
-    conversations.forEach((conversation) => this.conversations.set(conversation.id, conversation));
+    conversations.forEach((conversation) => {
+      this.conversations.set(conversation.id, conversation);
+      this.persistedConversationIds.add(conversation.id);
+    });
     return { sources, conversations };
   }
 
@@ -86,7 +94,15 @@ export class LiveWorkspace implements WorkspaceAdapter {
   }
 
   listConversations(): Conversation[] {
-    return [...this.conversations.values()].filter(({ turns }) => turns.length > 0);
+    return [...this.conversations.values()].filter(({ id }) =>
+      this.persistedConversationIds.has(id),
+    );
+  }
+
+  async refreshSource(id: string): Promise<ApiResult<SourceVersion>> {
+    const result = await this.request<ApiSourceVersion>(`api/v1/sources/${id}`);
+    if (!result.value) return { error: result.error };
+    return { value: this.rememberSource(result.value) };
   }
 
   createConversation(): Conversation {
@@ -104,6 +120,7 @@ export class LiveWorkspace implements WorkspaceAdapter {
     if (!result.value) return undefined;
     const conversation = this.mapConversation(result.value);
     this.conversations.set(id, conversation);
+    this.persistedConversationIds.add(id);
     return conversation;
   }
 
@@ -121,24 +138,32 @@ export class LiveWorkspace implements WorkspaceAdapter {
   }
 
   async processSource(id: string): Promise<ApiResult<SourceVersion>> {
+    if (this.processing.has(id)) {
+      return { error: "Document processing is already in progress." };
+    }
+    this.processing.add(id);
     const current = this.sources.get(id);
     if (current) this.sources.set(id, { ...current, status: "processing" });
-    const result = await this.request<ApiSourceVersion>(`api/v1/sources/${id}/process`, {
-      method: "POST",
-    });
-    if (!result.value) {
-      const failed = this.sources.get(id);
-      if (failed) this.sources.set(id, { ...failed, status: "failed" });
+    try {
+      const result = await this.request<ApiSourceVersion>(`api/v1/sources/${id}/process`, {
+        method: "POST",
+      });
+      if (result.value) return { value: this.rememberSource(result.value) };
+      await this.refreshSource(id);
       return { error: result.error };
+    } finally {
+      this.processing.delete(id);
     }
-    return { value: this.rememberSource(result.value) };
   }
 
   async removeSource(sourceId: string): Promise<ApiResult<void>> {
     const result = await this.request<void>(`api/v1/sources/groups/${sourceId}`, {
       method: "DELETE",
     });
-    if (result.error) return { error: result.error };
+    if (result.error) {
+      await this.reloadSources();
+      return { error: result.error };
+    }
     for (const [id, source] of this.sources) {
       if (source.sourceId === sourceId) {
         this.sources.set(id, { ...source, listed: false, status: "removed" });
@@ -151,7 +176,10 @@ export class LiveWorkspace implements WorkspaceAdapter {
     const result = await this.request<void>(`api/v1/sources/versions/${id}`, {
       method: "DELETE",
     });
-    if (result.error) return { error: result.error };
+    if (result.error) {
+      await this.reloadSources();
+      return { error: result.error };
+    }
     this.sources.delete(id);
     return { value: undefined };
   }
@@ -190,10 +218,20 @@ export class LiveWorkspace implements WorkspaceAdapter {
     if (!result.value) return { error: result.error };
     const conversation = this.mapConversation(result.value);
     this.conversations.set(id, conversation);
+    this.persistedConversationIds.add(id);
     return { value: conversation };
   }
 
   dispose(): void {}
+
+  private async reloadSources(): Promise<void> {
+    const result = await this.request<ApiWorkspace>("api/v1/workspace");
+    if (!result.value) return;
+    this.sources.clear();
+    result.value.sources.forEach((source) => {
+      this.sources.set(source.id, this.mapSource(source));
+    });
+  }
 
   private async request<T>(
     path: string,
@@ -243,7 +281,9 @@ export class LiveWorkspace implements WorkspaceAdapter {
       ? "ready"
       : source.status === "failed"
         ? "failed"
-        : source.status === "deleted" || source.status === "deletion_pending"
+        : source.status === "deletion_pending"
+          ? "cleanup_pending"
+          : source.status === "deleted"
           ? "removed"
           : "processing";
     return {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -13,7 +14,7 @@ from app.schemas import (
     EvidenceFindingDraft,
     RoleAssessmentDraft,
 )
-from app.services.conversations import _resolve_answer
+from app.services.conversations import _evidence_cost, _resolve_answer
 from app.services.inference import EvidenceRecord
 
 
@@ -66,6 +67,24 @@ def test_general_guidance_can_be_returned_without_document_citations() -> None:
 
     assert answer["groundingBasis"] == "general_guidance"
     assert "citations" not in answer
+
+
+def test_evidence_budget_counts_the_actual_list_separator() -> None:
+    """Include comma and following space when estimating serialized evidence."""
+    item = evidence("resume-budget", uuid4(), "resume")
+    serialized = {
+        "id": item.id,
+        "source_version_id": str(item.source_version_id),
+        "source_kind": item.source_kind,
+        "page": item.page_number,
+        "text": item.text,
+        "excerpt": item.excerpt,
+        "importance": item.importance,
+        "verification_status": item.verification_status,
+        "verification_reason": item.verification_reason,
+    }
+
+    assert _evidence_cost(item) == len(json.dumps(serialized, ensure_ascii=False)) + 2
 
 
 def test_verified_excerpt_citation_reports_provenance_without_claiming_entailment() -> (
@@ -129,6 +148,63 @@ def test_assessment_rejects_evidence_from_another_selected_job() -> None:
 
     with pytest.raises(UnverifiableAnswerError):
         _resolve_answer(draft, [resume, job_one, job_two], [job_one_id])
+
+
+def test_comparison_rejects_evidence_from_a_different_selected_job() -> None:
+    """Accept correctly scoped comparison citations and reject a cross-job ID."""
+    resume_id, job_one_id, job_two_id = uuid4(), uuid4(), uuid4()
+    resume = evidence("resume", resume_id, "resume")
+    job_one = evidence("job-one", job_one_id, "job_description", importance="mandatory")
+    job_two = evidence("job-two", job_two_id, "job_description", importance="mandatory")
+    draft = ConversationalAnswerDraft(
+        kind="comparison",
+        grounding_basis="document_evidence",
+        heading="Role comparison",
+        intro="Compare the synthetic roles.",
+        assessments=[
+            RoleAssessmentDraft(
+                job_version_id=str(job_one_id),
+                findings=[
+                    EvidenceFindingDraft(
+                        criterion="Build accessible interfaces",
+                        status="Matched",
+                        importance="mandatory",
+                        explanation="This finding cites its own selected role.",
+                        evidence_ids=[resume.id, job_one.id],
+                    )
+                ],
+            ),
+            RoleAssessmentDraft(
+                job_version_id=str(job_two_id),
+                findings=[
+                    EvidenceFindingDraft(
+                        criterion="Build accessible interfaces",
+                        status="Matched",
+                        importance="mandatory",
+                        explanation="This finding cites its own selected role.",
+                        evidence_ids=[resume.id, job_two.id],
+                    )
+                ],
+            ),
+        ],
+        steps=[],
+        evidence_ids=[],
+    )
+
+    resolved = _resolve_answer(
+        draft,
+        [resume, job_one, job_two],
+        [job_one_id, job_two_id],
+    )
+    assert resolved["kind"] == "comparison"
+
+    draft.assessments[0].findings[0].evidence_ids = [resume.id, job_two.id]
+    with pytest.raises(UnverifiableAnswerError):
+        _resolve_answer(
+            draft,
+            [resume, job_one, job_two],
+            [job_one_id, job_two_id],
+        )
 
 
 def test_fit_finding_requires_its_selected_job_requirement_reference() -> None:

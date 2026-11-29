@@ -1,5 +1,5 @@
 export type SourceKind = "resume" | "job";
-export type SourceStatus = "processing" | "ready" | "failed" | "removed";
+export type SourceStatus = "processing" | "ready" | "failed" | "cleanup_pending" | "removed";
 export const MAX_SELECTED_JOB_DESCRIPTIONS = 40;
 
 export interface SourceVersion {

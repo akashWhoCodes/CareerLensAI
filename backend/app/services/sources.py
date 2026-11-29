@@ -203,6 +203,7 @@ async def create_source_version(
                     version=int(next_version or 1),
                     filename=filename[:255],
                     status="uploading",
+                    upload_attempt_id=uuid4(),
                     object_key=object_key,
                     sha256=inspection.sha256,
                     byte_size=inspection.byte_size,
@@ -223,6 +224,7 @@ async def finish_upload_attempt(
     version_id: UUID,
     owner_user_id: UUID,
     object_key: str,
+    attempt_id: UUID,
     *,
     uploaded: bool,
 ) -> tuple[SourceVersionResponse | None, str | None]:
@@ -241,7 +243,8 @@ async def finish_upload_attempt(
                     DocumentVersion.id == version_id,
                     Workspace.owner_user_id == owner_user_id,
                 )
-                .with_for_update(of=Source)
+                .with_for_update(of=(DocumentVersion, Source))
+                .execution_options(populate_existing=True)
             )
         ).one_or_none()
         if row is None:
@@ -251,17 +254,22 @@ async def finish_upload_attempt(
             version.status = "deletion_pending"
             version.processed_document = None
             version.is_active = False
+            version.upload_attempt_id = attempt_id
             version.processing_attempt_id = None
             version.processing_started_at = None
             return (None, version.object_key)
+        if version.upload_attempt_id != attempt_id:
+            return (response_for(version, source), None)
         if uploaded:
             version.status = "processing"
             version.error_code = None
+            version.upload_attempt_id = None
             version.processing_attempt_id = None
             version.processing_started_at = None
         else:
             version.status = "failed"
             version.error_code = "storage_upload_failed"
+            version.upload_attempt_id = None
         return (response_for(version, source), None)
 
 
@@ -283,6 +291,7 @@ async def remove_cancelled_upload(
             version.is_active = False
             version.processing_attempt_id = None
             version.processing_started_at = None
+            version.upload_attempt_id = None
 
 
 async def claim_processing(
@@ -298,12 +307,16 @@ async def claim_processing(
     async with session.begin():
         _version, source = await get_source_for_owner(session, version_id, principal)
         locked_source = await session.scalar(
-            select(Source).where(Source.id == source.id).with_for_update()
+            select(Source)
+            .where(Source.id == source.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         current = await session.scalar(
             select(DocumentVersion)
             .where(DocumentVersion.id == version_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if (
             locked_source is None
@@ -506,6 +519,7 @@ async def _store_uploaded_pdf(
     version_id: UUID,
     owner_user_id: UUID,
     object_key: str,
+    attempt_id: UUID,
     data: bytes,
     inspection: PdfInspection,
 ) -> SourceVersionResponse:
@@ -514,7 +528,12 @@ async def _store_uploaded_pdf(
         await storage.put(object_key, data, inspection.sha256)
     except StorageError as error:
         _response, cancelled_key = await finish_upload_attempt(
-            session, version_id, owner_user_id, object_key, uploaded=False
+            session,
+            version_id,
+            owner_user_id,
+            object_key,
+            attempt_id,
+            uploaded=False,
         )
         if cancelled_key is not None:
             await remove_cancelled_upload(session, storage, version_id, cancelled_key)
@@ -522,7 +541,12 @@ async def _store_uploaded_pdf(
         raise StorageUnavailableError() from error
 
     response, cancelled_key = await finish_upload_attempt(
-        session, version_id, owner_user_id, object_key, uploaded=True
+        session,
+        version_id,
+        owner_user_id,
+        object_key,
+        attempt_id,
+        uploaded=True,
     )
     if cancelled_key is not None:
         await remove_cancelled_upload(session, storage, version_id, cancelled_key)
@@ -569,12 +593,16 @@ async def upload_source(
         inspection=inspection,
         replace_active_resume=replace_active_resume,
     )
+    attempt_id = version.upload_attempt_id
+    if attempt_id is None:
+        raise RuntimeError("New source upload is missing its attempt identifier")
     return await _store_uploaded_pdf(
         session,
         storage,
         version.id,
         principal.user_id,
         object_key,
+        attempt_id,
         data,
         inspection,
     )
@@ -594,12 +622,27 @@ async def retry_source_upload(
     """Retry the original upload bytes for an owned source version."""
     inspection = await inspect_upload(data, filename, content_type, settings)
     async with session.begin():
-        version, source = await get_source_for_owner(session, version_id, principal)
-        source = await session.scalar(
-            select(Source).where(Source.id == source.id).with_for_update()
+        _version, source = await get_source_for_owner(session, version_id, principal)
+        row = await session.execute(
+            select(DocumentVersion, Source)
+            .join(Source, DocumentVersion.source_id == Source.id)
+            .where(DocumentVersion.id == version_id, Source.id == source.id)
+            .with_for_update(of=(DocumentVersion, Source))
+            .execution_options(populate_existing=True)
         )
+        version, source = row.one()
         if source is None or source.deleted_at is not None:
             raise SourceNotFoundError()
+        latest_version = await session.scalar(
+            select(func.max(DocumentVersion.version)).where(
+                DocumentVersion.source_id == source.id
+            )
+        )
+        if latest_version != version.version:
+            raise SourceConflictError(
+                "source_superseded",
+                "A newer document version exists; retry or select it instead.",
+            )
         if version.status not in {"failed", "uploading"} or version.error_code not in {
             "storage_upload_failed",
             None,
@@ -616,7 +659,9 @@ async def retry_source_upload(
                 "upload_mismatch", "The retry must contain the original PDF."
             )
         object_key = version.object_key
+        attempt_id = uuid4()
         version.status = "uploading"
+        version.upload_attempt_id = attempt_id
         version.error_code = None
         version.processing_attempt_id = None
         version.processing_started_at = None
@@ -627,6 +672,7 @@ async def retry_source_upload(
         version_id,
         principal.user_id,
         object_key,
+        attempt_id,
         data,
         inspection,
     )
@@ -796,6 +842,7 @@ async def delete_source(
             version.error_code = None
             version.processing_attempt_id = None
             version.processing_started_at = None
+            version.upload_attempt_id = None
 
     failed_keys = set()
     for object_key in object_keys:
@@ -805,12 +852,18 @@ async def delete_source(
             failed_keys.add(object_key)
     async with session.begin():
         current_versions = await session.scalars(
-            select(DocumentVersion).where(DocumentVersion.source_id == source_id)
+            select(DocumentVersion)
+            .where(DocumentVersion.source_id == source_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         for current in current_versions:
-            current.status = (
-                "deletion_pending" if current.object_key in failed_keys else "deleted"
-            )
+            if (
+                current.status == "deletion_pending"
+                and current.object_key not in failed_keys
+                and current.upload_attempt_id is None
+            ):
+                current.status = "deleted"
     if failed_keys:
         raise SourceDeletionPendingError(
             "The source was hidden, but one or more stored files "
@@ -865,6 +918,7 @@ async def delete_failed_source_version(
         version.error_code = None
         version.processing_attempt_id = None
         version.processing_started_at = None
+        version.upload_attempt_id = None
 
     try:
         await storage.delete(object_key)

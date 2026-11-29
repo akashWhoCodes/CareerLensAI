@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -114,8 +115,16 @@ async def _workspace_for_owner(
     )
     if workspace is None and create:
         workspace = Workspace(owner_user_id=principal.user_id)
-        session.add(workspace)
-        await session.flush()
+        try:
+            async with session.begin_nested():
+                session.add(workspace)
+                await session.flush()
+        except IntegrityError:
+            workspace = await session.scalar(
+                select(Workspace).where(Workspace.owner_user_id == principal.user_id)
+            )
+            if workspace is None:
+                raise
     return workspace
 
 
@@ -328,6 +337,30 @@ async def _claim_turn(
                 raise TurnConflictError(
                     "turn_in_progress", "This question is still being answered."
                 )
+            processing_turns = await session.scalars(
+                select(Turn)
+                .where(
+                    Turn.conversation_id == conversation_id,
+                    Turn.status == "processing",
+                    Turn.id != existing.id,
+                )
+                .with_for_update()
+            )
+            for active_turn in processing_turns:
+                active_started = active_turn.processing_started_at
+                if active_started is not None and active_started.tzinfo is None:
+                    active_started = active_started.replace(tzinfo=UTC)
+                if active_started is not None and now - active_started < timedelta(
+                    seconds=settings.processing_lease_seconds
+                ):
+                    raise TurnConflictError(
+                        "turn_in_progress",
+                        "Another question is still being answered. Retry shortly.",
+                    )
+                active_turn.status = "failed"
+                active_turn.error_code = "processing_lease_expired"
+                active_turn.processing_attempt_id = None
+                active_turn.processing_started_at = None
             versions = await _validate_current_sources(
                 session,
                 principal,
@@ -462,7 +495,7 @@ async def _validate_current_sources(
             "stale_resume", "The active resume changed. Review Sources and retry."
         )
 
-    versions_by_id: dict[UUID, DocumentVersion] = {active_resume.id: active_resume}
+    jobs_by_id: dict[UUID, DocumentVersion] = {}
     if job_ids:
         selected = await session.scalars(
             select(DocumentVersion)
@@ -478,15 +511,13 @@ async def _validate_current_sources(
             )
             .with_for_update(of=DocumentVersion)
         )
-        versions_by_id.update({version.id: version for version in selected})
-    if any(version_id not in versions_by_id for version_id in job_ids):
+        jobs_by_id.update({version.id: version for version in selected})
+    if len(jobs_by_id) != len(job_ids):
         raise TurnConflictError(
             "stale_job_selection",
             "One or more selected job descriptions are unavailable. Review Sources.",
         )
-    return [versions_by_id[resume_version_id]] + [
-        versions_by_id[version_id] for version_id in job_ids
-    ]
+    return [active_resume, *(jobs_by_id[version_id] for version_id in job_ids)]
 
 
 async def _make_inference_request(
@@ -524,19 +555,21 @@ async def _make_inference_request(
         for word in _WORD_PATTERN.findall(question.casefold())
         if word not in _STOP_WORDS
     }
-    ranked_by_source = [
-        sorted(
-            items,
-            key=lambda item: (
-                -sum(
-                    term in f"{item.text} {item.excerpt}".casefold() for term in terms
+    ranked_by_source = []
+    for items in candidates_by_source:
+        normalized = {
+            item.id: f"{item.text} {item.excerpt}".casefold() for item in items
+        }
+        ranked_by_source.append(
+            sorted(
+                items,
+                key=lambda item: (
+                    -sum(term in normalized[item.id] for term in terms),
+                    item.page_number,
+                    item.id,
                 ),
-                item.page_number,
-                item.id,
-            ),
+            )
         )
-        for items in candidates_by_source
-    ]
     history_payload = [
         {
             "question": item.question,
@@ -696,7 +729,7 @@ def _evidence_cost(item: EvidenceRecord) -> int:
                 ensure_ascii=False,
             )
         )
-        + 1
+        + 2
     )
 
 

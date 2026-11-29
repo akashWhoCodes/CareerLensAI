@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from typing import Protocol
 
@@ -60,7 +61,9 @@ class OpenAIDocumentProcessor:
         api_key = self.settings.openai_api_key.get_secret_value()
         if not api_key or not self.settings.openai_model:
             raise ProcessorError("Document processing is not configured")
-        encoded_pdf = base64.b64encode(data).decode("ascii")
+        encoded_pdf = await asyncio.to_thread(
+            lambda: base64.b64encode(data).decode("ascii")
+        )
         prompt = (
             "Extract evidence by page. "
             "Preserve source meaning without adding facts. Return every page in order. "

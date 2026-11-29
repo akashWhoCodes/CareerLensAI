@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
 import jwt
 from jwt import PyJWKClient, PyJWTError
-from jwt.exceptions import PyJWKClientConnectionError, PyJWKSetError
+from jwt.exceptions import (
+    PyJWKClientConnectionError,
+    PyJWKClientError,
+    PyJWKSetError,
+)
 
 from app.errors import IdentityProviderUnavailableError
 from app.settings import Settings
@@ -36,13 +41,27 @@ class Authenticator(Protocol):
         ...
 
 
+class _IdentityProviderJwksClient(PyJWKClient):
+    """Classify malformed JWKS endpoint responses as provider failures."""
+
+    def fetch_data(self) -> object:
+        """Fetch a JSON object or raise the safe identity-provider error."""
+        try:
+            response = super().fetch_data()
+        except (json.JSONDecodeError, UnicodeDecodeError, PyJWKClientError) as error:
+            raise IdentityProviderUnavailableError() from error
+        if not isinstance(response, dict):
+            raise IdentityProviderUnavailableError()
+        return response
+
+
 class JwtAuthenticator:
     """Validate signed JWTs against the configured issuer and JWKS endpoint."""
 
     def __init__(self, settings: Settings) -> None:
         """Create a cached JWKS client using the configured identity provider."""
         self.settings = settings
-        self._jwks = PyJWKClient(
+        self._jwks = _IdentityProviderJwksClient(
             settings.auth_jwks_url,
             timeout=5,
             cache_keys=False,
@@ -62,7 +81,7 @@ class JwtAuthenticator:
         try:
             header = jwt.get_unverified_header(encoded_token)
             algorithm = header.get("alg")
-            if algorithm not in {"ES256", "RS256"}:
+            if not isinstance(algorithm, str) or algorithm not in {"ES256", "RS256"}:
                 raise AuthenticationError("Invalid access token")
             signing_key = await asyncio.to_thread(
                 self._jwks.get_signing_key_from_jwt, encoded_token

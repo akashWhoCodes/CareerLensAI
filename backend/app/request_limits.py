@@ -6,12 +6,6 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
-class RequestBodyTooLargeError(Exception):
-    """Raised when a streamed upload crosses the configured body limit."""
-
-    pass
-
-
 class UploadBodyLimitMiddleware:
     """Limit source upload bodies while leaving non-upload requests untouched."""
 
@@ -53,18 +47,26 @@ class UploadBodyLimitMiddleware:
                 return
 
         received = 0
+        response_sent = False
+
+        async def send_limited(message: Message) -> None:
+            """Ignore downstream parse errors after the safe 413 was sent."""
+            if not response_sent:
+                await send(message)
 
         async def receive_limited() -> Message:
             """Count streamed request bytes and stop once the limit is exceeded."""
-            nonlocal received
+            nonlocal received, response_sent
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.max_bytes:
-                    raise RequestBodyTooLargeError
+                    response_sent = True
+                    await self._send_too_large(scope, receive, send)
+                    return {"type": "http.disconnect"}
             return message
 
-        await self.app(scope, receive_limited, send)
+        await self.app(scope, receive_limited, send_limited)
 
     async def _send_too_large(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Send the stable 413 response for invalid or oversized content length."""
