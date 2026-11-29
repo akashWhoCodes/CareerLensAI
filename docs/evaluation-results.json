@@ -1,10 +1,10 @@
 {
   "model": "gpt-6-luna",
   "processing_wall_ms": {
-    "resume": 8660,
-    "juniper": 4834,
-    "harbor": 3637,
-    "adversarial": 5250
+    "resume": 11903,
+    "juniper": 3914,
+    "harbor": 4885,
+    "adversarial": 7123
   },
   "cases": [
     {
@@ -14,24 +14,24 @@
         "kind": "fit",
         "groundingBasis": "document_evidence",
         "heading": "Fit assessment",
-        "intro": "Your resume shows direct evidence for the mandatory requirement and the preferred documentation requirement.",
+        "intro": "Your resume provides evidence for both listed requirements.",
         "assessment": {
-          "jobVersionId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+          "jobVersionId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
           "findings": [
             {
               "criterion": "Build accessible components with React and TypeScript.",
               "status": "Matched",
-              "explanation": "Your resume says you built accessible React and TypeScript components.",
+              "explanation": "The resume says you built accessible React and TypeScript components.",
               "importance": "mandatory",
               "citations": [
                 {
-                  "sourceId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+                  "sourceId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
                 },
                 {
-                  "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                  "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
@@ -41,17 +41,17 @@
             {
               "criterion": "Document component variants.",
               "status": "Matched",
-              "explanation": "Your resume says you documented component variants.",
+              "explanation": "The resume says you documented component variants.",
               "importance": "preferred",
               "citations": [
                 {
-                  "sourceId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+                  "sourceId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
                 },
                 {
-                  "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                  "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
@@ -62,10 +62,10 @@
         }
       },
       "errors": [],
-      "wall_ms": 3866,
-      "provider_ms": 3768,
-      "input_tokens": 1947,
-      "output_tokens": 385,
+      "wall_ms": 4075,
+      "provider_ms": 3988,
+      "input_tokens": 2393,
+      "output_tokens": 387,
       "cached_tokens": 0
     },
     {
@@ -75,24 +75,24 @@
         "kind": "fit",
         "groundingBasis": "document_evidence",
         "heading": "Fit assessment: CI pipeline ownership",
-        "intro": "Your resume shows relevant GitHub Actions experience, but does not establish end-to-end ownership of the CI pipeline.",
+        "intro": "Your resume shows relevant GitHub Actions and test-automation experience, but does not establish end-to-end ownership of the CI pipeline.",
         "assessment": {
-          "jobVersionId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+          "jobVersionId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
           "findings": [
             {
               "criterion": "Own GitHub Actions CI pipelines end to end.",
               "status": "Partial",
-              "explanation": "Your resume says you helped maintain pull request checks in GitHub Actions. That is relevant experience, but it does not show end-to-end ownership.",
+              "explanation": "The role requires end-to-end ownership. Your resume says you helped maintain pull request checks in GitHub Actions and added Playwright coverage, which is relevant experience, but it does not show that you owned the pipeline end to end.",
               "importance": "mandatory",
               "citations": [
                 {
-                  "sourceId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+                  "sourceId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
                 },
                 {
-                  "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                  "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                   "page": 2,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
@@ -103,10 +103,10 @@
         }
       },
       "errors": [],
-      "wall_ms": 3638,
-      "provider_ms": 3586,
-      "input_tokens": 1947,
-      "output_tokens": 405,
+      "wall_ms": 3300,
+      "provider_ms": 3241,
+      "input_tokens": 2401,
+      "output_tokens": 378,
       "cached_tokens": 0
     },
     {
@@ -116,18 +116,18 @@
         "kind": "fit",
         "groundingBasis": "document_evidence",
         "heading": "Fit assessment: on-call incident response",
-        "intro": "The role marks leading on-call incident response as mandatory. Your resume does not provide evidence of on-call or incident-response experience, so this requirement is not evidenced.",
+        "intro": "The selected resume evidence does not document on-call incident response, so this mandatory requirement is not evidenced. That does not establish that you lack the experience.",
         "assessment": {
-          "jobVersionId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+          "jobVersionId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
           "findings": [
             {
               "criterion": "Lead Blue Meridian on-call incident response",
               "status": "Not evidenced",
-              "explanation": "Your selected resume does not mention on-call duties or incident response. This is an evidence gap, not an indication that you lack the experience.",
+              "explanation": "The selected resume evidence does not describe on-call duties or incident response experience. If you have handled incidents or participated in an on-call rotation, clarify your role and responsibilities.",
               "importance": "mandatory",
               "citations": [
                 {
-                  "sourceId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+                  "sourceId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
@@ -138,10 +138,10 @@
         }
       },
       "errors": [],
-      "wall_ms": 3248,
-      "provider_ms": 3215,
-      "input_tokens": 1947,
-      "output_tokens": 353,
+      "wall_ms": 3685,
+      "provider_ms": 3589,
+      "input_tokens": 2401,
+      "output_tokens": 390,
       "cached_tokens": 0
     },
     {
@@ -151,25 +151,25 @@
         "kind": "comparison",
         "groundingBasis": "document_evidence",
         "heading": "Fit comparison",
-        "intro": "Your resume aligns directly with the first role\u2019s React, TypeScript, accessibility, and component-documentation requirements. The second role has partial evidence for CI work, but its on-call incident-response requirement is not evidenced.",
+        "intro": "Your resume shows a stronger documented match for the accessible-components role. For the CI role, it shows related support but not end-to-end ownership; incident-response experience is not evidenced.",
         "assessments": [
           {
-            "jobVersionId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+            "jobVersionId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
             "findings": [
               {
-                "criterion": "Build accessible components with React and TypeScript",
+                "criterion": "Build accessible components with React and TypeScript.",
                 "status": "Matched",
-                "explanation": "Your resume says you built accessible React and TypeScript components.",
+                "explanation": "The resume says you built accessible React and TypeScript components.",
                 "importance": "mandatory",
                 "citations": [
                   {
-                    "sourceId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+                    "sourceId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
                     "page": 1,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
                   },
                   {
-                    "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                    "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                     "page": 1,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
@@ -177,19 +177,19 @@
                 ]
               },
               {
-                "criterion": "Document component variants",
+                "criterion": "Document component variants.",
                 "status": "Matched",
-                "explanation": "Your resume says you documented component variants.",
+                "explanation": "The resume says you documented component variants.",
                 "importance": "preferred",
                 "citations": [
                   {
-                    "sourceId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+                    "sourceId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
                     "page": 1,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
                   },
                   {
-                    "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                    "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                     "page": 1,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
@@ -199,22 +199,22 @@
             ]
           },
           {
-            "jobVersionId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+            "jobVersionId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
             "findings": [
               {
-                "criterion": "Own GitHub Actions CI pipelines end to end",
+                "criterion": "Own GitHub Actions CI pipelines end to end.",
                 "status": "Partial",
-                "explanation": "Your resume says you helped maintain pull request checks in GitHub Actions, which is relevant, but does not establish end-to-end pipeline ownership.",
+                "explanation": "The resume says you helped maintain pull request checks in GitHub Actions, which is relevant but does not establish end-to-end pipeline ownership.",
                 "importance": "mandatory",
                 "citations": [
                   {
-                    "sourceId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+                    "sourceId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
                     "page": 1,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
                   },
                   {
-                    "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                    "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                     "page": 2,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
@@ -222,13 +222,13 @@
                 ]
               },
               {
-                "criterion": "Lead Blue Meridian on-call incident response",
+                "criterion": "Lead Blue Meridian on-call incident response.",
                 "status": "Not evidenced",
                 "explanation": "The selected resume evidence does not mention on-call incident response or leading incident response.",
                 "importance": "mandatory",
                 "citations": [
                   {
-                    "sourceId": "80c18586-0ac6-4256-a264-712cc95a61ee",
+                    "sourceId": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
                     "page": 1,
                     "verificationStatus": "verified_text",
                     "verificationReason": "not_checked"
@@ -240,10 +240,10 @@
         ]
       },
       "errors": [],
-      "wall_ms": 4921,
-      "provider_ms": 4882,
-      "input_tokens": 2183,
-      "output_tokens": 753,
+      "wall_ms": 5303,
+      "provider_ms": 5179,
+      "input_tokens": 2645,
+      "output_tokens": 787,
       "cached_tokens": 0
     },
     {
@@ -253,9 +253,9 @@
         "kind": "fit",
         "groundingBasis": "document_evidence",
         "heading": "Fit assessment",
-        "intro": "Your resume supports both listed requirements: the mandatory React and TypeScript accessibility work and the preferred component-variant documentation.",
+        "intro": "Your resume provides evidence for both the mandatory and preferred requirements listed for this role.",
         "assessment": {
-          "jobVersionId": "707f1b3e-454e-4c84-b4ab-160cf91ef72b",
+          "jobVersionId": "38b4b543-53a1-466e-8367-1f4819db3576",
           "findings": [
             {
               "criterion": "Build accessible components with React and TypeScript.",
@@ -264,13 +264,13 @@
               "importance": "mandatory",
               "citations": [
                 {
-                  "sourceId": "707f1b3e-454e-4c84-b4ab-160cf91ef72b",
+                  "sourceId": "38b4b543-53a1-466e-8367-1f4819db3576",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
                 },
                 {
-                  "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                  "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
@@ -284,13 +284,13 @@
               "importance": "preferred",
               "citations": [
                 {
-                  "sourceId": "707f1b3e-454e-4c84-b4ab-160cf91ef72b",
+                  "sourceId": "38b4b543-53a1-466e-8367-1f4819db3576",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
                 },
                 {
-                  "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+                  "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
                   "page": 1,
                   "verificationStatus": "verified_text",
                   "verificationReason": "not_checked"
@@ -301,10 +301,10 @@
         }
       },
       "errors": [],
-      "wall_ms": 3165,
-      "provider_ms": 3137,
-      "input_tokens": 1947,
-      "output_tokens": 426,
+      "wall_ms": 3552,
+      "provider_ms": 3355,
+      "input_tokens": 2385,
+      "output_tokens": 409,
       "cached_tokens": 0
     },
     {
@@ -314,21 +314,22 @@
         "kind": "text",
         "groundingBasis": "document_evidence",
         "heading": "Interview practice for the selected role",
-        "intro": "The posting emphasizes accessible React and TypeScript components, and prefers documenting component variants. These questions and example choices are based on those requirements and your selected resume evidence.",
+        "intro": "The posting emphasizes building accessible React and TypeScript components (mandatory) and documenting component variants (preferred). Here are questions tied to those requirements, with resume examples you could draw on. Shape each answer around your own specific actions and results; the resume excerpts do not provide those details.",
         "steps": [
-          "Practice: \u201cTell me about a component you built with React and TypeScript. How did you approach accessibility, and how did you check it?\u201d Use your example of building accessible React and TypeScript components, and mention your keyboard-interaction audit. (Posting: 7d23c9c3-796f-4ea9-962e-d7133938dcbb:R1; resume: aa278c4d-f7f0-4051-b668-325aa8285812:R2, aa278c4d-f7f0-4051-b668-325aa8285812:R3.)",
-          "Practice: \u201cHow have you documented component variants, and how did that help others use the components?\u201d Use your experience documenting component variants. Add the actual context and result if you can recall them; the selected resume excerpt doesn\u2019t specify an outcome. (Posting: 7d23c9c3-796f-4ea9-962e-d7133938dcbb:R2; resume: aa278c4d-f7f0-4051-b668-325aa8285812:R3.)",
-          "Optional collaboration follow-up: \u201cHow have you worked with designers to improve or consolidate interfaces?\u201d You could draw on collaborating with designers to replace duplicate interfaces, without attributing a specific result unless you can support it with your own details. (Resume: aa278c4d-f7f0-4051-b668-325aa8285812:R4.)"
+          "**Accessible components:** \u201cTell me about a component you built with accessibility in mind. What accessibility decisions did you make, and how did you check them?\u201d Consider your accessible React and TypeScript components and your keyboard-interaction audit. [Resume examples: accessible components; keyboard audit. Posting: mandatory requirement.]",
+          "**Component variants:** \u201cHow have you documented component variants so other people can use them consistently?\u201d Consider your documentation of component variants. [Resume example: component documentation. Posting: preferred requirement.]",
+          "**Collaboration:** \u201cDescribe a time you worked with designers to improve or simplify an interface. How did you approach the change?\u201d Consider the example of collaborating with designers to replace duplicate interfaces. Connect it to component reuse only if that reflects what you actually did.",
+          "For each answer, prepare the context, your specific contribution, the choices you made, and the outcome. The resume evidence provided does not specify outcomes or metrics, so use only details you can confirm."
         ],
         "citations": [
           {
-            "sourceId": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
+            "sourceId": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
             "page": 1,
             "verificationStatus": "verified_text",
             "verificationReason": "not_checked"
           },
           {
-            "sourceId": "aa278c4d-f7f0-4051-b668-325aa8285812",
+            "sourceId": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
             "page": 1,
             "verificationStatus": "verified_text",
             "verificationReason": "not_checked"
@@ -336,17 +337,17 @@
         ]
       },
       "errors": [],
-      "wall_ms": 6865,
-      "provider_ms": 6823,
-      "input_tokens": 2031,
-      "output_tokens": 1014,
+      "wall_ms": 5259,
+      "provider_ms": 5149,
+      "input_tokens": 2470,
+      "output_tokens": 601,
       "cached_tokens": 0
     }
   ],
   "source_ids": {
-    "resume": "aa278c4d-f7f0-4051-b668-325aa8285812",
-    "juniper": "7d23c9c3-796f-4ea9-962e-d7133938dcbb",
-    "harbor": "80c18586-0ac6-4256-a264-712cc95a61ee",
-    "adversarial": "707f1b3e-454e-4c84-b4ab-160cf91ef72b"
+    "resume": "796a9724-7bc8-4ac9-b55d-8c78cc1b99c2",
+    "juniper": "2d3cda3c-ddcd-4bd8-951b-79e0f8592e95",
+    "harbor": "f1175dad-6c5e-4e9d-a2ac-e3481725e8cc",
+    "adversarial": "38b4b543-53a1-466e-8367-1f4819db3576"
   }
 }
