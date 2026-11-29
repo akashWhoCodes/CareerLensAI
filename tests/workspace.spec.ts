@@ -103,7 +103,7 @@ test("removing a failed resume replacement preserves the active resume", async (
   await expect(page.getByRole("textbox", { name: "Ask a question" })).toBeEnabled();
 });
 
-test("validates upload and recovers a send failure without duplicating the turn", async ({ page }) => {
+test("retries a failed send with a new ID after job selection changes", async ({ page }) => {
   const add = page.getByRole("button", { name: "Add sources" });
   await add.click();
   const dialog = page.getByRole("dialog", { name: "Add sources" });
@@ -122,6 +122,7 @@ test("validates upload and recovers a send failure without duplicating the turn"
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(page.getByRole("main", { name: "Conversation" }).getByRole("alert")).toContainText("send your question");
   await expect(page.getByRole("textbox", { name: "Ask a question" })).toHaveValue(draft);
+  await page.getByRole("checkbox", { name: "Design Systems Engineer" }).check();
   await page.getByRole("button", { name: "Retry send" }).click();
   await expect(page.getByRole("region", { name: "Conversation messages" }).getByText(draft)).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Interview preparation" })).toBeVisible();
