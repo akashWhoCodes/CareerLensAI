@@ -15,6 +15,7 @@ export class MockWorkspace implements WorkspaceAdapter {
   readonly mode = "mock" as const;
   private readonly sources = new Map<string, SourceEntry>();
   private readonly conversations = new Map<string, Conversation>();
+  private readonly turnRequestPayloads = new Map<string, string>();
   private nextId = 0;
   private resumeVersion = 0;
 
@@ -217,6 +218,14 @@ export class MockWorkspace implements WorkspaceAdapter {
     if (sources.length !== sourceIds.length) {
       return { error: "One or more source versions are unavailable. Review Sources and try again." };
     }
+
+    const requestKey = JSON.stringify([id, request.clientTurnId]);
+    const payload = JSON.stringify([text, activeResume.id, jobIds]);
+    const previousPayload = this.turnRequestPayloads.get(requestKey);
+    if (previousPayload !== undefined && previousPayload !== payload) {
+      return { error: "This request ID was already used with different sources." };
+    }
+    this.turnRequestPayloads.set(requestKey, payload);
 
     await wait(650);
     if (fail) return { error: "Couldn’t send your question. Your draft is still here." };
