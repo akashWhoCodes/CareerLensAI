@@ -68,6 +68,9 @@ class ProcessedDocumentV1(BaseModel):
     @model_validator(mode="after")
     def evidence_pages_are_present(self) -> ProcessedDocumentV1:
         """Ensure evidence references returned pages and matches its document kind."""
+        evidence_ids = [item.id for item in self.evidence_items + self.requirements]
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ValueError("evidence IDs must be unique")
         page_numbers = {page.page_number for page in self.pages}
         if any(
             item.page_number not in page_numbers

@@ -10,6 +10,7 @@ export interface WorkspaceAdapter {
   readonly mode: "mock" | "live";
   initialize(): Promise<WorkspaceSnapshot>;
   listSources(): SourceVersion[];
+  refreshSource(id: string): Promise<ApiResult<SourceVersion>>;
   listConversations(): Conversation[];
   createConversation(): Conversation;
   readConversation(id: string): Promise<Conversation | undefined>;

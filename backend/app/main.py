@@ -37,7 +37,7 @@ from app.errors import (
     UnverifiableAnswerError,
     UploadTooLargeError,
 )
-from app.request_limits import RequestBodyTooLargeError, UploadBodyLimitMiddleware
+from app.request_limits import UploadBodyLimitMiddleware
 from app.services.inference import (
     ConversationInference,
     OpenAIConversationInference,
@@ -191,21 +191,6 @@ def create_app(
         return JSONResponse(
             status_code=status_code,
             content={"error": {"code": error.code, "message": error.message}},
-        )
-
-    @app.exception_handler(RequestBodyTooLargeError)
-    async def handle_large_request(
-        _request: Request, _error: RequestBodyTooLargeError
-    ) -> JSONResponse:
-        """Return the stable size-limit error from streamed multipart requests."""
-        return JSONResponse(
-            status_code=413,
-            content={
-                "error": {
-                    "code": "request_too_large",
-                    "message": "The upload exceeds the request limit.",
-                }
-            },
         )
 
     @app.exception_handler(RequestValidationError)

@@ -83,6 +83,82 @@ test("live workspace rejects oversized job selections before making API requests
   }
 });
 
+test("reinitialization replaces account-scoped caches and keeps persisted summaries", async () => {
+  const originalFetch = globalThis.fetch;
+  let account = "first";
+  globalThis.fetch = async () => Response.json({
+    sources: [
+      {
+        id: `${account}-resume`, source_id: `${account}-source`, kind: "resume",
+        name: "Synthetic.pdf", version: 1, status: "ready", page_count: 1, listed: true,
+      },
+      {
+        id: `${account}-cleanup`, source_id: `${account}-old-source`, kind: "resume",
+        name: "Cleanup.pdf", version: 1, status: "deletion_pending", page_count: 1, listed: false,
+      },
+    ],
+    conversations: [{ id: `${account}-conversation`, title: `${account} summary` }],
+  });
+  const workspace = new LiveWorkspace(async () => "synthetic-access-token");
+  try {
+    await workspace.initialize();
+    expect(workspace.listConversations().map(({ title }) => title)).toEqual(["first summary"]);
+    expect(workspace.listSources().find(({ id }) => id === "first-cleanup")?.status)
+      .toBe("cleanup_pending");
+    account = "second";
+    await workspace.initialize();
+
+    expect(workspace.listSources().map(({ id }) => id)).toEqual([
+      "second-resume",
+      "second-cleanup",
+    ]);
+    expect(workspace.listSources().find(({ id }) => id === "first-resume")).toBeUndefined();
+    expect(workspace.listConversations().map(({ title }) => title)).toEqual(["second summary"]);
+  } finally {
+    workspace.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("an in-progress extraction remains processing after a conflict and status refresh", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const path = String(input);
+    if (path.endsWith("/api/v1/workspace")) {
+      return Response.json({
+        sources: [{
+          id: "pending-resume", source_id: "pending-source", kind: "resume",
+          name: "Synthetic.pdf", version: 1, status: "extracting", page_count: 1, listed: true,
+        }],
+        conversations: [],
+      });
+    }
+    if (path.endsWith("/api/v1/sources/pending-resume/process")) {
+      return Response.json({ error: { code: "processing_in_progress" } }, { status: 409 });
+    }
+    if (path.endsWith("/api/v1/sources/pending-resume")) {
+      return Response.json({
+        id: "pending-resume", source_id: "pending-source", kind: "resume",
+        name: "Synthetic.pdf", version: 1, status: "extracting", page_count: 1, listed: true,
+      });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const workspace = new LiveWorkspace(async () => "synthetic-access-token");
+  try {
+    await workspace.initialize();
+    const result = await workspace.processSource("pending-resume");
+    expect(result.error).toBeDefined();
+    expect(await workspace.refreshSource("pending-resume")).toMatchObject({
+      value: { status: "processing" },
+    });
+    expect(workspace.listSources()[0]?.status).toBe("processing");
+  } finally {
+    workspace.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("each turn snapshots its selected sources and requires the active ready resume", async () => {
   const mock = new MockWorkspace();
   try {

@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import BytesIO
 
 import pytest
+from pydantic import ValidationError
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
@@ -126,6 +127,91 @@ def test_verification_marks_only_matching_page_excerpts_as_verified_text() -> No
     assert verification["reasons"]["fabricated"] == "excerpt_not_found"
     assert image_only_verification["items"]["matching"] == "unverified"
     assert image_only_verification["reasons"]["matching"] == "no_selectable_text"
+
+
+@pytest.mark.parametrize(
+    ("document_kind", "evidence_items", "requirements"),
+    [
+        (
+            "resume",
+            [
+                {
+                    "id": "duplicate",
+                    "kind": "resume_fact",
+                    "text": "Synthetic evidence.",
+                    "excerpt": "Synthetic evidence.",
+                    "page_number": 1,
+                },
+                {
+                    "id": "duplicate",
+                    "kind": "resume_fact",
+                    "text": "Another synthetic fact.",
+                    "excerpt": "Another synthetic fact.",
+                    "page_number": 1,
+                },
+            ],
+            [],
+        ),
+        (
+            "job_description",
+            [],
+            [
+                {
+                    "id": "duplicate",
+                    "text": "A synthetic requirement.",
+                    "importance": "mandatory",
+                    "excerpt": "A synthetic requirement.",
+                    "page_number": 1,
+                },
+                {
+                    "id": "duplicate",
+                    "text": "Another synthetic requirement.",
+                    "importance": "preferred",
+                    "excerpt": "Another synthetic requirement.",
+                    "page_number": 1,
+                },
+            ],
+        ),
+        (
+            "job_description",
+            [
+                {
+                    "id": "duplicate",
+                    "kind": "job_requirement",
+                    "text": "A synthetic requirement.",
+                    "excerpt": "A synthetic requirement.",
+                    "page_number": 1,
+                }
+            ],
+            [
+                {
+                    "id": "duplicate",
+                    "text": "The same synthetic requirement.",
+                    "importance": "mandatory",
+                    "excerpt": "The same synthetic requirement.",
+                    "page_number": 1,
+                }
+            ],
+        ),
+    ],
+)
+def test_processed_document_requires_unique_evidence_ids(
+    document_kind: str,
+    evidence_items: list[dict[str, object]],
+    requirements: list[dict[str, object]],
+) -> None:
+    """Reject duplicated IDs within and across processor evidence collections."""
+    with pytest.raises(ValidationError, match="evidence IDs must be unique"):
+        ProcessedDocumentV1.model_validate(
+            {
+                "schema_version": "1",
+                "document_kind": document_kind,
+                "page_count": 1,
+                "pages": [{"page_number": 1, "normalized_text": "Synthetic page."}],
+                "evidence_items": evidence_items,
+                "requirements": requirements,
+            }
+        )
 
 
 @pytest.mark.parametrize(

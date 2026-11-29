@@ -44,7 +44,13 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
   const [workspaceLoaded, setWorkspaceLoaded] = useState(workspace.mode === "mock");
   const failNextSend = useRef(false);
   const failNextUpload = useRef(false);
-  const pendingTurns = useRef(new Map<string, { question: string; requestId: string }>());
+  const pendingTurns = useRef(new Map<string, {
+    question: string;
+    resumeSourceVersionId: string;
+    jobDescriptionSourceVersionIds: string[];
+    requestId: string;
+  }>());
+  const navigationRequest = useRef(0);
   const drawerTrigger = useRef<HTMLElement | null>(null);
   const railTrigger = useRef<HTMLButtonElement>(null);
   const uploadTrigger = useRef<HTMLElement>(null);
@@ -53,7 +59,9 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
   const lastTurn = useRef<HTMLDivElement>(null);
 
   const allSources = new Map(sources.map((source) => [source.id, source]));
-  const availableSources = sources.filter(({ listed }) => listed);
+  const availableSources = sources.filter(({ listed, status }) =>
+    listed || status === "cleanup_pending",
+  );
   const resume = availableSources.find(({ kind, status }) => kind === "resume" && status === "ready");
   const selectedIds = [
     ...(resume ? [resume.id] : []),
@@ -83,11 +91,29 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
 
   useEffect(() => {
     let cancelled = false;
+    let recoveryTimer: ReturnType<typeof setInterval> | undefined;
     void workspace.initialize().then((snapshot) => {
       if (cancelled) return;
       setSources(snapshot.sources);
       setHistory(snapshot.conversations);
       setWorkspaceLoaded(true);
+      if (workspace.mode === "live") {
+        const recoverPendingSources = () => {
+          for (const source of workspace.listSources()) {
+            if (source.status !== "processing") continue;
+            void workspace.processSource(source.id).then(({ error: failure }) => {
+              if (cancelled) return;
+              setSources(workspace.listSources());
+              const current = workspace.listSources().find(({ id }) => id === source.id);
+              if (failure && current?.status !== "processing") {
+                setSourceErrors((previous) => ({ ...previous, [source.id]: failure }));
+              }
+            });
+          }
+        };
+        recoverPendingSources();
+        recoveryTimer = setInterval(recoverPendingSources, 30_000);
+      }
     }).catch(() => {
       if (!cancelled) {
         setWorkspaceError("Could not load your workspace. Refresh and try again.");
@@ -96,6 +122,7 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
     });
     return () => {
       cancelled = true;
+      if (recoveryTimer) clearInterval(recoveryTimer);
       workspace.dispose();
     };
   }, [workspace]);
@@ -112,13 +139,15 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
   }
 
   function newChat() {
+    navigationRequest.current += 1;
     setActive(workspace.createConversation());
     setDrawerOpen(false);
   }
 
   async function selectChat(id: string) {
+    const request = ++navigationRequest.current;
     const conversation = await workspace.readConversation(id);
-    if (conversation) setActive(conversation);
+    if (request === navigationRequest.current && conversation) setActive(conversation);
     setDrawerOpen(false);
   }
 
@@ -166,11 +195,22 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
     syncSources();
     const { error: failure } = await processing;
     syncSources();
-    if (failure) {
-      setSourceErrors((previous) => ({ ...previous, [id]: failure }));
-      setAnnouncement(failure);
+    const failed = workspace.listSources().some(
+      (source) => source.id === id && source.status === "failed",
+    );
+    if (failed) setSelectedJobs((ids) => ids.filter((jobId) => jobId !== id));
+    if (failure || failed) {
+      const message = failure || "Processing failed. Retry or remove this file.";
+      setSourceErrors((previous) => ({ ...previous, [id]: message }));
+      setAnnouncement(message);
     } else {
       setSourceErrors((previous) => ({ ...previous, [id]: "" }));
+      const processed = workspace.listSources().find((source) => source.id === id);
+      if (processed?.kind === "job" && processed.status === "ready" && processed.listed) {
+        setSelectedJobs((ids) => ids.includes(id) || ids.length >= MAX_SELECTED_JOB_DESCRIPTIONS
+          ? ids
+          : [...ids, id]);
+      }
     }
   }
 
@@ -199,6 +239,7 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
       .map((source) => source.id);
     const { error: failure } = await workspace.removeSource(sourceId);
     if (failure) {
+      syncSources();
       setAnnouncement(failure);
       return;
     }
@@ -210,6 +251,7 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
   async function removeFailedSourceVersion(id: string) {
     const { error: failure } = await workspace.removeFailedSourceVersion(id);
     if (failure) {
+      syncSources();
       setAnnouncement(failure);
       return;
     }
@@ -240,8 +282,19 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
     setDraft(id, question);
     setErrors((previous) => ({ ...previous, [id]: "" }));
     const previous = pendingTurns.current.get(id);
-    const requestId = previous?.question === question ? previous.requestId : crypto.randomUUID();
-    pendingTurns.current.set(id, { question, requestId });
+    const sameRequest = previous?.question === question
+      && previous.resumeSourceVersionId === selectedResume.id
+      && previous.jobDescriptionSourceVersionIds.length === selectedJobSourceIds.length
+      && previous.jobDescriptionSourceVersionIds.every(
+        (jobId, index) => jobId === selectedJobSourceIds[index],
+      );
+    const requestId = sameRequest && previous ? previous.requestId : crypto.randomUUID();
+    pendingTurns.current.set(id, {
+      question,
+      resumeSourceVersionId: selectedResume.id,
+      jobDescriptionSourceVersionIds: [...selectedJobSourceIds],
+      requestId,
+    });
     const fail = workspace.mode === "mock" && failNextSend.current;
     failNextSend.current = false;
     try {

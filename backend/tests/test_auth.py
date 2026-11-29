@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -116,20 +117,84 @@ async def test_jwks_network_failure_is_distinguished_from_invalid_token(
         await authenticator.authenticate(token(signing_key[0]))
 
 
+@pytest.mark.asyncio
+async def test_jwt_authenticator_rejects_non_string_algorithm_header(
+    signing_key: tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey],
+) -> None:
+    """Return invalid-token handling for an unhashable JWT alg value."""
+    parts = token(signing_key[0]).split(".")
+    malformed_header = jwt.utils.base64url_encode(
+        json.dumps({"alg": [], "kid": "test-signing-key"}).encode()
+    ).decode()
+    authenticator = JwtAuthenticator(settings())
+
+    with pytest.raises(AuthenticationError):
+        await authenticator.authenticate(f"{malformed_header}.{parts[1]}.{parts[2]}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "response_error", ["malformed_json", "invalid_utf8", "wrong_shape"]
+)
+async def test_malformed_jwks_response_is_provider_unavailable(
+    signing_key: tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey],
+    monkeypatch: pytest.MonkeyPatch,
+    response_error: str,
+) -> None:
+    """Treat an unusable JWKS payload as an identity-provider outage."""
+    from jwt import PyJWKClient
+    from jwt.exceptions import PyJWKClientError
+
+    authenticator = JwtAuthenticator(settings())
+
+    def malformed(_client: PyJWKClient) -> object:
+        if response_error == "malformed_json":
+            raise json.JSONDecodeError("invalid JWKS JSON", "{", 0)
+        if response_error == "invalid_utf8":
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte")
+        raise PyJWKClientError("The JWKS endpoint did not return a JSON object")
+
+    monkeypatch.setattr(PyJWKClient, "fetch_data", malformed)
+
+    with pytest.raises(IdentityProviderUnavailableError):
+        await authenticator.authenticate(token(signing_key[0]))
+
+
+@pytest.mark.asyncio
+async def test_unknown_jwks_key_remains_invalid_authentication(
+    signing_key: tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Do not turn a token with an unknown signing key into a 503."""
+    from jwt.exceptions import PyJWKClientError
+
+    authenticator = JwtAuthenticator(settings())
+    monkeypatch.setattr(
+        authenticator._jwks,
+        "get_signing_key_from_jwt",
+        lambda _token: (_ for _ in ()).throw(
+            PyJWKClientError("Unable to find a signing key that matches")
+        ),
+    )
+
+    with pytest.raises(AuthenticationError):
+        await authenticator.authenticate(token(signing_key[0]))
+
+
 def test_jwks_keys_use_bounded_set_cache_without_per_key_cache(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Avoid indefinite per-key caching while keeping the bounded set cache."""
     from app import auth as auth_module
 
-    client_constructor = auth_module.PyJWKClient
+    client_constructor = auth_module._IdentityProviderJwksClient
     arguments: dict[str, object] = {}
 
     def capture_client(uri: str, **kwargs: object) -> object:
         arguments.update(kwargs)
         return client_constructor(uri, **kwargs)
 
-    monkeypatch.setattr(auth_module, "PyJWKClient", capture_client)
+    monkeypatch.setattr(auth_module, "_IdentityProviderJwksClient", capture_client)
     JwtAuthenticator(settings())
 
     assert arguments["cache_keys"] is False

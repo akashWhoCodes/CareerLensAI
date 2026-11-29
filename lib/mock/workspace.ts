@@ -41,6 +41,11 @@ export class MockWorkspace implements WorkspaceAdapter {
     return Array.from(this.sources.values(), ({ source }) => source);
   }
 
+  async refreshSource(id: string): Promise<ApiResult<SourceVersion>> {
+    const source = this.sources.get(id)?.source;
+    return source ? { value: source } : { error: "This source is unavailable." };
+  }
+
   async loadSamples(): Promise<readonly SourceVersion[]> {
     if (this.listSources().some(({ listed }) => listed)) return [];
 

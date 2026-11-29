@@ -2,7 +2,6 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $server = $null
-$ownsFrontendPort = $false
 $livePort = $null
 $liveBaseUrl = $null
 $liveDistDirName = $null
@@ -19,6 +18,12 @@ $hadTuUsername = Test-Path Env:TU_USERNAME
 $hadTuPassword = Test-Path Env:TU_PASSWORD
 $originalTuUsername = $env:TU_USERNAME
 $originalTuPassword = $env:TU_PASSWORD
+$tsconfigPath = Join-Path $repoRoot "tsconfig.json"
+$nextEnvPath = Join-Path $repoRoot "next-env.d.ts"
+$hadTsconfig = Test-Path -LiteralPath $tsconfigPath
+$hadNextEnv = Test-Path -LiteralPath $nextEnvPath
+$originalTsconfig = if ($hadTsconfig) { [System.IO.File]::ReadAllBytes($tsconfigPath) } else { $null }
+$originalNextEnv = if ($hadNextEnv) { [System.IO.File]::ReadAllBytes($nextEnvPath) } else { $null }
 $exitCode = 1
 
 function Get-FreeLoopbackPort {
@@ -125,8 +130,6 @@ try {
     if ($server.HasExited) { $nextStartupExitCode = $server.ExitCode }
     throw "The isolated live frontend did not start on port $livePort."
   }
-  $ownsFrontendPort = $true
-
   $probeUrl = "$liveBaseUrl/api/backend/api/v1/workspace"
   $probeStatus = & curl.exe --silent --max-time 10 --output $probeBody --write-out "%{http_code}" $probeUrl 2>$null
   if ($LASTEXITCODE -ne 0) { throw "Unauthenticated proxy preflight failed: method=GET url=$probeUrl status=unavailable error_code=unavailable." }
@@ -173,17 +176,15 @@ try {
       Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
     }
   }
-  if ($ownsFrontendPort -and $livePort) {
-    $listenerLines = netstat.exe -ano -p tcp | Select-String ":$livePort\s+.*LISTENING\s+(\d+)$"
-    foreach ($entry in $listenerLines) {
-      $line = $entry.Line.Trim()
-      if ($line -match '\bLISTENING\s+(\d+)$') {
-        $listenerProcess = Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
-        if ($listenerProcess -and $listenerProcess.ProcessName -eq "node") {
-          Stop-Process -Id $listenerProcess.Id -Force -ErrorAction SilentlyContinue
-        }
-      }
-    }
+  if ($hadTsconfig) {
+    [System.IO.File]::WriteAllBytes($tsconfigPath, $originalTsconfig)
+  } elseif (Test-Path -LiteralPath $tsconfigPath) {
+    Remove-Item -LiteralPath $tsconfigPath -Force
+  }
+  if ($hadNextEnv) {
+    [System.IO.File]::WriteAllBytes($nextEnvPath, $originalNextEnv)
+  } elseif (Test-Path -LiteralPath $nextEnvPath) {
+    Remove-Item -LiteralPath $nextEnvPath -Force
   }
   if ($liveDistDirName) {
     $repoPath = [System.IO.Path]::GetFullPath($repoRoot).TrimEnd('\')
@@ -192,24 +193,6 @@ try {
     if (-not $distPath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
         [System.IO.Path]::GetFileName($distPath) -notmatch '^\.next-live-e2e-\d+$') {
       throw "Refusing to remove an unexpected live test build directory."
-    }
-    $tsconfigPath = Join-Path $repoPath "tsconfig.json"
-    if (Test-Path -LiteralPath $tsconfigPath) {
-      $tsconfigText = [System.IO.File]::ReadAllText($tsconfigPath)
-      $escapedDistName = [regex]::Escape($liveDistDirName)
-      $generatedInclude = "(?m)^[ \t]*`"$escapedDistName/(?:dev/)?types/\*\*/\*\.ts`",?\r?\n"
-      $tsconfigText = [regex]::Replace($tsconfigText, $generatedInclude, "")
-      [System.IO.File]::WriteAllText($tsconfigPath, $tsconfigText)
-    }
-    $nextEnvPath = Join-Path $repoPath "next-env.d.ts"
-    if (Test-Path -LiteralPath $nextEnvPath) {
-      $nextEnvText = [System.IO.File]::ReadAllText($nextEnvPath)
-      $nextEnvText = $nextEnvText.Replace(
-        "./$liveDistDirName/types/routes.d.ts", "./.next/types/routes.d.ts"
-      ).Replace(
-        "./$liveDistDirName/types/root-params.d.ts", "./.next/types/root-params.d.ts"
-      )
-      [System.IO.File]::WriteAllText($nextEnvPath, $nextEnvText)
     }
     if (Test-Path -LiteralPath $distPath) {
       Remove-Item -LiteralPath $distPath -Recurse -Force

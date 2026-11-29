@@ -21,9 +21,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.auth import AuthenticationError, Principal
 from app.database import Base
-from app.errors import IdentityProviderUnavailableError
+from app.errors import IdentityProviderUnavailableError, SourceConflictError
 from app.main import create_app
-from app.models import Conversation, Turn
+from app.models import Conversation, DocumentVersion, Turn
 from app.schemas import (
     ConversationalAnswerDraft,
     EvidenceFindingDraft,
@@ -37,6 +37,7 @@ from app.services.inference import (
     InferenceResult,
 )
 from app.services.processor import ProcessorError
+from app.services.sources import claim_processing
 from app.services.storage import StorageError
 from app.settings import Settings
 
@@ -501,7 +502,45 @@ def test_upload_request_body_limit_rejects_oversized_multipart_before_parsing(
         files={"file": ("resume.pdf", oversized, "application/pdf")},
     )
 
-    assert response.status_code == 413
+    assert response.status_code == 413, response.text
+    assert response.json()["error"]["code"] == "request_too_large"
+
+
+def test_upload_body_limit_rejects_chunked_multipart_without_content_length(
+    live_client: LiveClient,
+) -> None:
+    """Enforce the request size limit when clients stream without a length header."""
+    client, _storage, _processor = live_client
+    boundary = "synthetic-boundary"
+    body = (
+        (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\n'
+            "resume\r\n"
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            'filename="resume.pdf"\r\nContent-Type: application/pdf\r\n\r\n'
+        ).encode()
+        + b"x" * (100_000 + 64 * 1024)
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+
+    class ChunkedBody:
+        """Provide an unknown-length multipart stream to the ASGI test client."""
+
+        def __iter__(self) -> Iterator[bytes]:
+            yield body[:4096]
+            yield body[4096:]
+
+    request = client.build_request(
+        "POST",
+        "/api/v1/sources",
+        headers={**auth(), "Content-Type": f"multipart/form-data; boundary={boundary}"},
+        content=ChunkedBody(),
+    )
+    assert "content-length" not in request.headers
+
+    response = client.send(request)
+
+    assert response.status_code == 413, response.text
     assert response.json()["error"]["code"] == "request_too_large"
 
 
@@ -699,6 +738,148 @@ def test_retrying_superseded_failed_resume_does_not_make_it_active(
     assert by_id[second["id"]]["status"] == "failed"
 
 
+def test_retry_upload_rejects_superseded_version(live_client: LiveClient) -> None:
+    """Do not upload bytes again after a newer version has replaced this one."""
+    client, storage, processor = live_client
+    first = upload_ready_source(client, kind="resume")
+    stale = upload(client, replace=True).json()
+    processor.fail_next = True
+    assert (
+        client.post(
+            f"/api/v1/sources/{stale['id']}/process", headers=auth()
+        ).status_code
+        == 502
+    )
+    current = upload(client, replace=True).json()
+    assert (
+        client.post(
+            f"/api/v1/sources/{current['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
+    key = next(key for key in storage.objects if key.endswith(f"{stale['id']}.pdf"))
+    original = storage.objects[key]
+
+    response = retry_upload(client, stale["id"])
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "source_superseded"
+    assert storage.objects[key] == original
+    assert first["status"] == "ready"
+
+
+def test_active_resume_cannot_be_selected_as_a_job_description(
+    live_client: LiveClient,
+) -> None:
+    """Keep resume identity out of the selected-job lookup."""
+    client, _storage, _processor = live_client
+    resume = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+
+    response = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Compare the resume to a job.",
+            resume_id=resume["id"],
+            job_ids=[resume["id"]],
+        ),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "stale_job_selection"
+    assert client.app.state.conversation_inference.requests == []
+
+
+def test_duplicate_active_evidence_ids_are_rejected_before_inference(
+    live_client: LiveClient,
+) -> None:
+    """Reject duplicate IDs in the evidence collection used for this source."""
+    client, _storage, _processor = live_client
+    resume = upload(client).json()
+    processed_response = client.post(
+        f"/api/v1/sources/{resume['id']}/process", headers=auth()
+    )
+    assert processed_response.status_code == 200
+    session_factory = client.app.state.session_factory
+
+    async def corrupt_stored_evidence() -> None:
+        async with session_factory() as session, session.begin():
+            version = await session.get(DocumentVersion, UUID(resume["id"]))
+            assert version is not None
+            document = dict(version.processed_document or {})
+            evidence_items = list(document["evidence_items"])
+            duplicate = dict(evidence_items[0])
+            duplicate["text"] = "A second synthetic fact."
+            duplicate["excerpt"] = "A second synthetic fact."
+            evidence_items.append(duplicate)
+            document["evidence_items"] = evidence_items
+            version.processed_document = document
+
+    asyncio.run(corrupt_stored_evidence())
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+
+    response = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Summarize this resume.",
+            resume_id=resume["id"],
+        ),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "source_unavailable"
+    assert client.app.state.conversation_inference.requests == []
+
+
+def test_failed_turn_retry_cannot_overlap_another_active_turn(
+    live_client: LiveClient,
+) -> None:
+    """Apply the conversation lease before retrying a failed idempotency key."""
+    client, _storage, _processor = live_client
+    resume = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+    endpoint = f"/api/v1/conversations/{conversation_id}/turns"
+    inference = client.app.state.conversation_inference
+    retry_payload = send_turn_payload(
+        request_id=uuid4(), question="First request", resume_id=resume["id"]
+    )
+    inference.bad_next = True
+    failed = client.post(endpoint, headers=auth(), json=retry_payload)
+    assert failed.status_code == 502
+    inference.block_next = True
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        active = executor.submit(
+            client.post,
+            endpoint,
+            headers=auth(),
+            json=send_turn_payload(
+                request_id=uuid4(), question="Other request", resume_id=resume["id"]
+            ),
+        )
+        assert inference.started.wait(timeout=5)
+        retry = client.post(endpoint, headers=auth(), json=retry_payload)
+        inference.release.set()
+        active_response = active.result(timeout=10)
+
+    assert retry.status_code == 409
+    assert retry.json()["error"]["code"] == "turn_in_progress"
+    assert active_response.status_code == 200
+
+
 def test_concurrent_processing_request_does_not_duplicate_extraction(
     live_client: LiveClient,
 ) -> None:
@@ -721,6 +902,39 @@ def test_concurrent_processing_request_does_not_duplicate_extraction(
     assert second_attempt.status_code == 409
     assert second_attempt.json()["error"]["code"] == "processing_in_progress"
     assert first_response.status_code == 200
+
+
+def test_processing_claim_refreshes_state_loaded_before_another_session_update(
+    live_client: LiveClient,
+) -> None:
+    """Refresh the locked row before claiming work from a stale ORM identity."""
+    client, _storage, _processor = live_client
+    source = upload(client).json()
+    session_factory = client.app.state.session_factory
+    version_id = UUID(source["id"])
+
+    async def assert_fresh_processing_lease() -> None:
+        async with session_factory() as stale_session:
+            async with stale_session.begin():
+                loaded = await stale_session.get(DocumentVersion, version_id)
+                assert loaded is not None
+            async with session_factory() as updater, updater.begin():
+                current = await updater.get(DocumentVersion, version_id)
+                assert current is not None
+                current.status = "extracting"
+                current.processing_attempt_id = uuid4()
+                current.processing_started_at = datetime.now(UTC)
+
+            with pytest.raises(SourceConflictError) as conflict:
+                await claim_processing(
+                    stale_session,
+                    version_id,
+                    Principal(user_id=ALICE),
+                    lease_seconds=300,
+                )
+            assert conflict.value.code == "processing_in_progress"
+
+    asyncio.run(assert_fresh_processing_lease())
 
 
 def test_delete_during_processing_does_not_restore_the_source(
@@ -748,6 +962,68 @@ def test_delete_during_processing_does_not_restore_the_source(
         client.get(f"/api/v1/sources/{source['id']}", headers=auth()).status_code == 404
     )
     assert storage.objects == {}
+
+
+def test_late_upload_cleanup_failure_keeps_source_deletion_pending(
+    live_client: LiveClient,
+) -> None:
+    """Do not mark a late upload deleted when its second storage delete fails."""
+    client, storage, _processor = live_client
+    put_started = Event()
+    allow_put = Event()
+    delete_started = Event()
+    allow_first_delete = Event()
+    delete_count = 0
+
+    async def gated_put(key: str, data: bytes, _sha256: str) -> None:
+        put_started.set()
+        if not await asyncio.to_thread(allow_put.wait, 5):
+            raise TimeoutError("test upload release was not signaled")
+        storage.objects[key] = data
+
+    async def gated_delete(key: str) -> None:
+        nonlocal delete_count
+        delete_count += 1
+        if delete_count == 1:
+            storage.objects.pop(key, None)
+            delete_started.set()
+            if not await asyncio.to_thread(allow_first_delete.wait, 5):
+                raise TimeoutError("test delete release was not signaled")
+            return
+        raise StorageError("synthetic late upload cleanup failure")
+
+    storage.put = gated_put
+    storage.delete = gated_delete
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        upload_request = executor.submit(upload, client)
+        assert put_started.wait(timeout=5)
+        listed = client.get("/api/v1/sources", headers=auth()).json()
+        assert len(listed) == 1
+        source = listed[0]
+        delete_request = executor.submit(
+            client.delete,
+            f"/api/v1/sources/groups/{source['source_id']}",
+            headers=auth(),
+        )
+        assert delete_started.wait(timeout=5)
+
+        allow_put.set()
+        upload_request.result(timeout=10)
+        allow_first_delete.set()
+        deleted = delete_request.result(timeout=10)
+
+    async def source_status() -> str | None:
+        async with client.app.state.session_factory() as session:
+            return await session.scalar(
+                select(DocumentVersion.status).where(
+                    DocumentVersion.id == UUID(source["id"])
+                )
+            )
+
+    assert deleted.status_code == 204
+    assert asyncio.run(source_status()) == "deletion_pending"
+    assert len(storage.objects) == 1
 
 
 def test_deleting_a_source_purges_all_versions_and_retries_pending_deletes(

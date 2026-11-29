@@ -179,6 +179,7 @@ test("retries failed PDF processing with the original local file", async ({ page
   const retry = page.getByRole("button", { name: "Retry Local job.pdf" });
   await expect(page.getByText("Processing", { exact: true })).toBeVisible();
   await expect(retry).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Local job.pdf" })).not.toBeChecked();
   await retry.click();
   await expect(page.getByText("Ready", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Local job.pdf" })).toBeChecked();

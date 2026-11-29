@@ -33,9 +33,10 @@ export function SourcePanel({
   function sourceRow(source: SourceVersion) {
     const ready = source.status === "ready";
     const failedResumeReplacement = source.kind === "resume"
-      && source.status === "failed"
+      && (source.status === "failed" || source.status === "cleanup_pending")
       && sources.some((candidate) => candidate.sourceId === source.sourceId
         && candidate.status === "ready" && candidate.listed);
+    const cleanupPending = source.status === "cleanup_pending";
     return (
       <li key={source.id} className={`source-row ${selectedIds.includes(source.id) ? "source-selected" : ""}`}>
         <div className="source-row-content">
@@ -61,14 +62,18 @@ export function SourcePanel({
             </p>
           </div>
         </div>
-        {source.status === "failed" && (
+        {(source.status === "failed" || cleanupPending) && (
           <p className="source-error" role="status">
-            {sourceErrors[source.id] || "Processing failed. Retry or remove this file."}
+            {sourceErrors[source.id] || (cleanupPending
+              ? "Storage cleanup is pending. Retry removal."
+              : "Processing failed. Retry or remove this file.")}
           </p>
         )}
         <div className="source-row-actions">
           <span className={`source-status status-${source.status}`} role="status">
-            {ready ? "Ready" : source.status === "processing" ? "Processing" : "Failed"}
+            {ready ? "Ready" : source.status === "processing"
+              ? "Processing"
+              : cleanupPending ? "Cleanup pending" : "Failed"}
           </span>
           <div className="flex">
             {ready && (
@@ -80,10 +85,14 @@ export function SourcePanel({
                 onClick={() => onRetry(source.id)}><RotateCw /></Button>
             )}
             <Button variant="ghost" className="source-action"
-              aria-label={failedResumeReplacement
-                ? `Remove failed version ${source.name}`
-                : `Remove all versions of ${source.name}`}
-              title={failedResumeReplacement ? "Remove failed version" : "Remove all versions"}
+              aria-label={cleanupPending
+                ? `Retry cleanup ${source.name}`
+                : failedResumeReplacement
+                  ? `Remove failed version ${source.name}`
+                  : `Remove all versions of ${source.name}`}
+              title={cleanupPending
+                ? "Retry storage cleanup"
+                : failedResumeReplacement ? "Remove failed version" : "Remove all versions"}
               onClick={() => failedResumeReplacement
                 ? onRemoveFailedVersion(source.id)
                 : onRemove(source.sourceId)}><X /></Button>
