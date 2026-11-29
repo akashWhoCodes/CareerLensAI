@@ -22,6 +22,7 @@ document_json = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
 
 def upgrade() -> None:
+    """Create workspace, source, and immutable document-version tables."""
     op.create_table(
         "workspaces",
         sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
@@ -29,7 +30,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_workspaces_owner_user_id", "workspaces", ["owner_user_id"], unique=True)
+    op.create_index(
+        "ix_workspaces_owner_user_id", "workspaces", ["owner_user_id"], unique=True
+    )
 
     op.create_table(
         "document_sources",
@@ -39,11 +42,17 @@ def upgrade() -> None:
         sa.Column("display_name", sa.String(length=255), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.CheckConstraint("kind IN ('resume', 'job_description')", name="ck_sources_kind"),
-        sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
+        sa.CheckConstraint(
+            "kind IN ('resume', 'job_description')", name="ck_sources_kind"
+        ),
+        sa.ForeignKeyConstraint(
+            ["workspace_id"], ["workspaces.id"], ondelete="CASCADE"
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_document_sources_workspace_id", "document_sources", ["workspace_id"])
+    op.create_index(
+        "ix_document_sources_workspace_id", "document_sources", ["workspace_id"]
+    )
     op.create_index(
         "uq_document_sources_live_resume",
         "document_sources",
@@ -73,16 +82,22 @@ def upgrade() -> None:
         sa.Column("ready_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint("version > 0", name="ck_document_versions_positive_version"),
         sa.CheckConstraint(
-            "status IN ('uploading', 'processing', 'extracting', 'ready', 'failed', 'deleted', "
-            "'deletion_pending')",
+            "status IN ('uploading', 'processing', 'extracting', 'ready', "
+            "'failed', 'deleted', 'deletion_pending')",
             name="ck_document_versions_status",
         ),
-        sa.ForeignKeyConstraint(["source_id"], ["document_sources.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["source_id"], ["document_sources.id"], ondelete="CASCADE"
+        ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("object_key", name="uq_document_versions_object_key"),
-        sa.UniqueConstraint("source_id", "version", name="uq_document_versions_source_version"),
+        sa.UniqueConstraint(
+            "source_id", "version", name="uq_document_versions_source_version"
+        ),
     )
-    op.create_index("ix_document_versions_source_id", "document_versions", ["source_id"])
+    op.create_index(
+        "ix_document_versions_source_id", "document_versions", ["source_id"]
+    )
     op.create_index("ix_document_versions_status", "document_versions", ["status"])
     op.create_index(
         "uq_document_versions_active_source",
@@ -95,6 +110,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drop the source-version schema in reverse dependency order."""
     op.drop_index("uq_document_versions_active_source", table_name="document_versions")
     op.drop_index("ix_document_versions_status", table_name="document_versions")
     op.drop_index("ix_document_versions_source_id", table_name="document_versions")

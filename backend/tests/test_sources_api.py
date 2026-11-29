@@ -1,20 +1,35 @@
+"""HTTP contract and lifecycle tests with synthetic PDFs and provider fakes."""
+
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from pathlib import Path
 from threading import Event
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from pypdf import PdfWriter
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.auth import AuthenticationError, Principal
 from app.database import Base
 from app.main import create_app
-from app.schemas import ProcessedDocumentV1
+from app.schemas import (
+    ConversationalAnswerDraft,
+    EvidenceFindingDraft,
+    ProcessedDocumentV1,
+    RoleAssessmentDraft,
+)
+from app.services.inference import (
+    EvidenceRecord,
+    InferenceRequest,
+    InferenceResult,
+)
 from app.services.processor import ProcessorError
 from app.services.storage import StorageError
 from app.settings import Settings
@@ -24,6 +39,7 @@ BOB = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
 
 
 def pdf() -> bytes:
+    """Build one-page synthetic PDF input for upload tests."""
     writer = PdfWriter()
     writer.add_blank_page(width=612, height=792)
     output = BytesIO()
@@ -32,6 +48,7 @@ def pdf() -> bytes:
 
 
 def processed(kind: str = "resume") -> ProcessedDocumentV1:
+    """Create valid synthetic processor output for the chosen document kind."""
     page_text = "Designed and documented accessible React components."
     return ProcessedDocumentV1.model_validate(
         {
@@ -54,7 +71,10 @@ def processed(kind: str = "resume") -> ProcessedDocumentV1:
 
 
 class TestAuthenticator:
+    """Resolve test-only bearer tokens to two isolated user identities."""
+
     async def authenticate(self, token: str) -> Principal:
+        """Return a synthetic principal for a recognized test token."""
         if token == "alice-token":
             return Principal(user_id=ALICE)
         if token == "bob-token":
@@ -63,22 +83,28 @@ class TestAuthenticator:
 
 
 class FakeStorage:
-    def __init__(self):
+    """In-memory storage fake with deterministic upload/delete failure controls."""
+
+    def __init__(self) -> None:
+        """Initialize empty object state and disabled failure switches."""
         self.objects: dict[str, bytes] = {}
         self.deleted: list[str] = []
         self.fail_put_count = 0
         self.fail_delete_count = 0
 
     async def put(self, key: str, data: bytes, sha256: str) -> None:
+        """Store bytes unless a test requested a synthetic upload failure."""
         if self.fail_put_count:
             self.fail_put_count -= 1
             raise StorageError("synthetic upload failure")
         self.objects[key] = data
 
     async def get(self, key: str) -> bytes:
+        """Return the stored object bytes."""
         return self.objects[key]
 
     async def delete(self, key: str) -> None:
+        """Delete an object unless a test requested a cleanup failure."""
         if self.fail_delete_count:
             self.fail_delete_count -= 1
             raise StorageError("synthetic deletion failure")
@@ -86,18 +112,25 @@ class FakeStorage:
         self.deleted.append(key)
 
     async def presigned_get_url(self, key: str) -> str:
+        """Return a predictable browser URL without accessing a live provider."""
         return f"https://storage.example.test/{key}?signed=1"
 
 
 class FakeProcessor:
-    def __init__(self):
+    """Configurable processor fake for failures and concurrency tests."""
+
+    def __init__(self) -> None:
+        """Initialize successful defaults and synchronization events."""
         self.fail_next = False
         self.result: ProcessedDocumentV1 | None = None
         self.block_next = False
         self.started = Event()
         self.release = Event()
 
-    async def process_pdf(self, data: bytes, *, kind: str, page_count: int) -> ProcessedDocumentV1:
+    async def process_pdf(
+        self, data: bytes, *, kind: str, page_count: int
+    ) -> ProcessedDocumentV1:
+        """Return synthetic evidence or block/fail when a test configures it."""
         if self.fail_next:
             self.fail_next = False
             raise ProcessorError("synthetic processing failure")
@@ -108,8 +141,93 @@ class FakeProcessor:
         return self.result or processed(kind)
 
 
+class FakeConversationInference:
+    """Return deterministic answers that cite only current request evidence."""
+
+    def __init__(self) -> None:
+        """Initialize call tracking and one-shot invalid output support."""
+        self.requests: list[InferenceRequest] = []
+        self.bad_next = False
+
+    async def answer(self, request: InferenceRequest) -> InferenceResult:
+        """Return a valid synthetic answer or a fabricated citation on demand."""
+        self.requests.append(request)
+        if self.bad_next:
+            self.bad_next = False
+            answer = ConversationalAnswerDraft(
+                kind="text",
+                heading="Unverified",
+                intro="This should not be returned.",
+                assessments=[],
+                steps=[],
+                evidence_ids=["not-a-current-evidence-id"],
+            )
+        else:
+            resume = next(
+                (item for item in request.evidence if item.source_kind == "resume"),
+                None,
+            )
+            jobs: dict[UUID, EvidenceRecord] = {}
+            for item in request.evidence:
+                if item.source_kind == "job_description":
+                    jobs.setdefault(item.source_version_id, item)
+            if jobs:
+                assessments = [
+                    RoleAssessmentDraft(
+                        job_version_id=str(version_id),
+                        findings=[
+                            EvidenceFindingDraft(
+                                criterion="Accessible React experience",
+                                status="Matched",
+                                importance=job.importance,
+                                explanation=(
+                                    "The selected resume evidence supports this "
+                                    "requirement."
+                                ),
+                                evidence_ids=(
+                                    [resume.id, job.id] if resume else [job.id]
+                                ),
+                            )
+                        ],
+                    )
+                    for version_id, job in jobs.items()
+                ]
+                answer = ConversationalAnswerDraft(
+                    kind="fit" if len(assessments) == 1 else "comparison",
+                    heading="Evidence-based role assessment",
+                    intro=(
+                        "The assessment uses the selected resume and job descriptions."
+                    ),
+                    assessments=assessments,
+                    steps=[],
+                    evidence_ids=[],
+                )
+            else:
+                answer = ConversationalAnswerDraft(
+                    kind="text",
+                    heading="Resume-based guidance",
+                    intro="The selected resume includes this evidence.",
+                    assessments=[],
+                    steps=[],
+                    evidence_ids=[resume.id] if resume else [],
+                )
+        return InferenceResult(
+            answer=answer,
+            model="test-model",
+            provider_request_id="resp_test",
+            input_tokens=123,
+            output_tokens=45,
+            cached_tokens=12,
+            latency_ms=67,
+        )
+
+
+LiveClient = tuple[TestClient, FakeStorage, FakeProcessor]
+
+
 @pytest.fixture
-def live_client(tmp_path):
+def live_client(tmp_path: Path) -> Iterator[LiveClient]:
+    """Provide an isolated API app, SQLite DB, and fake external providers."""
     database_path = tmp_path / "test.db"
     settings = Settings(
         database_url=f"sqlite+aiosqlite:///{database_path}",
@@ -127,7 +245,8 @@ def live_client(tmp_path):
     )
     engine = create_async_engine(settings.database_url.get_secret_value())
 
-    async def create_tables():
+    async def create_tables() -> None:
+        """Create the test schema before the synchronous FastAPI client starts."""
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
 
@@ -140,6 +259,7 @@ def live_client(tmp_path):
         session_factory=session_factory,
         storage=storage,
         processor=processor,
+        conversation_inference=FakeConversationInference(),
         authenticator=TestAuthenticator(),
     )
     with TestClient(app) as client:
@@ -148,10 +268,18 @@ def live_client(tmp_path):
 
 
 def auth(user: str = "alice") -> dict[str, str]:
+    """Build a bearer header for one of the synthetic test identities."""
     return {"Authorization": f"Bearer {user}-token"}
 
 
-def upload(client: TestClient, *, kind="resume", replace=False, user="alice"):
+def upload(
+    client: TestClient,
+    *,
+    kind: str = "resume",
+    replace: bool = False,
+    user: str = "alice",
+) -> Response:
+    """Post a synthetic PDF through the public multipart API contract."""
     return client.post(
         "/api/v1/sources",
         headers=auth(user),
@@ -160,7 +288,14 @@ def upload(client: TestClient, *, kind="resume", replace=False, user="alice"):
     )
 
 
-def retry_upload(client: TestClient, version_id: str, *, user="alice", data: bytes | None = None):
+def retry_upload(
+    client: TestClient,
+    version_id: str,
+    *,
+    user: str = "alice",
+    data: bytes | None = None,
+) -> Response:
+    """Retry one version with the original or caller-supplied synthetic bytes."""
     return client.post(
         f"/api/v1/sources/{version_id}/retry-upload",
         headers=auth(user),
@@ -168,7 +303,39 @@ def retry_upload(client: TestClient, version_id: str, *, user="alice", data: byt
     )
 
 
-def test_authenticated_upload_process_and_preview_are_owner_scoped(live_client):
+def upload_ready_source(
+    client: TestClient, *, kind: str, replace: bool = False
+) -> dict[str, object]:
+    """Upload and process one synthetic source, asserting each API boundary."""
+    response = upload(client, kind=kind, replace=replace)
+    assert response.status_code == 201
+    source = response.json()
+    ready = client.post(f"/api/v1/sources/{source['id']}/process", headers=auth())
+    assert ready.status_code == 200
+    assert ready.json()["status"] == "ready"
+    return ready.json()
+
+
+def send_turn_payload(
+    *,
+    request_id: UUID,
+    question: str,
+    resume_id: str,
+    job_ids: list[str] | None = None,
+) -> dict[str, object]:
+    """Build the public camel-case turn request with synthetic source IDs."""
+    return {
+        "clientTurnId": str(request_id),
+        "question": question,
+        "resumeSourceVersionId": resume_id,
+        "jobDescriptionSourceVersionIds": job_ids or [],
+    }
+
+
+def test_authenticated_upload_process_and_preview_are_owner_scoped(
+    live_client: LiveClient,
+) -> None:
+    """Exercise upload, processing, preview, and foreign-owner isolation."""
     client, storage, _processor = live_client
 
     response = upload(client)
@@ -191,23 +358,40 @@ def test_authenticated_upload_process_and_preview_are_owner_scoped(live_client):
     foreign = client.get(f"/api/v1/sources/{source['id']}", headers=auth("bob"))
     assert foreign.status_code == 404
     assert (
-        client.get(f"/api/v1/sources/{source['id']}/preview", headers=auth("bob")).status_code
+        client.get(
+            f"/api/v1/sources/{source['id']}/preview", headers=auth("bob")
+        ).status_code
         == 404
     )
-    assert client.delete(f"/api/v1/sources/{source['id']}", headers=auth("bob")).status_code == 404
+    assert (
+        client.delete(
+            f"/api/v1/sources/{source['id']}", headers=auth("bob")
+        ).status_code
+        == 404
+    )
 
 
-def test_resume_replacement_keeps_previous_version_reference(live_client):
+def test_resume_replacement_keeps_previous_version_reference(
+    live_client: LiveClient,
+) -> None:
+    """Preserve old version IDs while only the newest ready resume is listed."""
     client, _storage, _processor = live_client
     first = upload(client).json()
-    assert client.post(f"/api/v1/sources/{first['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{first['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
 
     replacement_response = upload(client, replace=True)
     assert replacement_response.status_code == 201
     second = replacement_response.json()
     assert second["version"] == 2
     assert (
-        client.post(f"/api/v1/sources/{second['id']}/process", headers=auth()).json()["status"]
+        client.post(f"/api/v1/sources/{second['id']}/process", headers=auth()).json()[
+            "status"
+        ]
         == "ready"
     )
 
@@ -215,13 +399,24 @@ def test_resume_replacement_keeps_previous_version_reference(live_client):
     by_id = {source["id"]: source for source in sources}
     assert by_id[first["id"]]["listed"] is False
     assert by_id[second["id"]]["listed"] is True
-    assert client.get(f"/api/v1/sources/{first['id']}", headers=auth()).json()["id"] == first["id"]
+    assert (
+        client.get(f"/api/v1/sources/{first['id']}", headers=auth()).json()["id"]
+        == first["id"]
+    )
 
 
-def test_resume_replacement_requires_explicit_confirmation(live_client):
+def test_resume_replacement_requires_explicit_confirmation(
+    live_client: LiveClient,
+) -> None:
+    """Require the existing explicit replacement flag for an active resume."""
     client, _storage, _processor = live_client
     first = upload(client).json()
-    assert client.post(f"/api/v1/sources/{first['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{first['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
 
     rejected = upload(client, replace=False)
 
@@ -229,7 +424,8 @@ def test_resume_replacement_requires_explicit_confirmation(live_client):
     assert rejected.json()["error"]["code"] == "resume_replacement_required"
 
 
-def test_anonymous_source_upload_is_rejected(live_client):
+def test_anonymous_source_upload_is_rejected(live_client: LiveClient) -> None:
+    """Reject source creation when the request has no bearer token."""
     client, _storage, _processor = live_client
 
     response = client.post(
@@ -241,7 +437,10 @@ def test_anonymous_source_upload_is_rejected(live_client):
     assert response.status_code == 401
 
 
-def test_upload_request_body_limit_rejects_oversized_multipart_before_parsing(live_client):
+def test_upload_request_body_limit_rejects_oversized_multipart_before_parsing(
+    live_client: LiveClient,
+) -> None:
+    """Reject oversized streamed multipart data before endpoint parsing."""
     client, _storage, _processor = live_client
     oversized = b"x" * (100_000 + 64 * 1024)
 
@@ -256,7 +455,10 @@ def test_upload_request_body_limit_rejects_oversized_multipart_before_parsing(li
     assert response.json()["error"]["code"] == "request_too_large"
 
 
-def test_malformed_upload_fields_use_the_stable_error_shape(live_client):
+def test_malformed_upload_fields_use_the_stable_error_shape(
+    live_client: LiveClient,
+) -> None:
+    """Keep malformed request errors inside the stable public error envelope."""
     client, _storage, _processor = live_client
 
     response = client.post(
@@ -269,7 +471,10 @@ def test_malformed_upload_fields_use_the_stable_error_shape(live_client):
     assert response.json()["error"]["code"] == "invalid_request"
 
 
-def test_failed_storage_upload_can_retry_the_same_version(live_client):
+def test_failed_storage_upload_can_retry_the_same_version(
+    live_client: LiveClient,
+) -> None:
+    """Allow a failed object upload to retry against its immutable version."""
     client, storage, _processor = live_client
     storage.fail_put_count = 1
 
@@ -284,34 +489,50 @@ def test_failed_storage_upload_can_retry_the_same_version(live_client):
     assert retried.json()["id"] == failed_version["id"]
     assert retried.json()["status"] == "processing"
     assert (
-        client.post(f"/api/v1/sources/{failed_version['id']}/process", headers=auth()).json()[
-            "status"
-        ]
+        client.post(
+            f"/api/v1/sources/{failed_version['id']}/process", headers=auth()
+        ).json()["status"]
         == "ready"
     )
 
 
-def test_failed_resume_replacement_does_not_displace_active_version(live_client):
+def test_failed_resume_replacement_does_not_displace_active_version(
+    live_client: LiveClient,
+) -> None:
+    """Keep the last ready resume active when replacement processing fails."""
     client, _storage, processor = live_client
     first = upload(client).json()
-    assert client.post(f"/api/v1/sources/{first['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{first['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
     replacement = upload(client, replace=True).json()
     processor.fail_next = True
 
     failed = client.post(f"/api/v1/sources/{replacement['id']}/process", headers=auth())
 
     assert failed.status_code == 502
-    by_id = {item["id"]: item for item in client.get("/api/v1/sources", headers=auth()).json()}
+    by_id = {
+        item["id"]: item
+        for item in client.get("/api/v1/sources", headers=auth()).json()
+    }
     assert by_id[first["id"]]["listed"] is True
     assert by_id[replacement["id"]]["status"] == "failed"
     assert by_id[replacement["id"]]["listed"] is True
 
-    retried = client.post(f"/api/v1/sources/{replacement['id']}/process", headers=auth())
+    retried = client.post(
+        f"/api/v1/sources/{replacement['id']}/process", headers=auth()
+    )
     assert retried.status_code == 200
     assert retried.json()["listed"] is True
 
 
-def test_invalid_processor_page_count_is_not_marked_ready(live_client):
+def test_invalid_processor_page_count_is_not_marked_ready(
+    live_client: LiveClient,
+) -> None:
+    """Reject processor output that omits a page from the uploaded PDF."""
     client, _storage, processor = live_client
     source = upload(client).json()
     processor.result = ProcessedDocumentV1.model_validate(
@@ -332,28 +553,52 @@ def test_invalid_processor_page_count_is_not_marked_ready(live_client):
     assert current["status"] == "failed"
 
 
-def test_retrying_superseded_failed_resume_does_not_make_it_active(live_client):
+def test_retrying_superseded_failed_resume_does_not_make_it_active(
+    live_client: LiveClient,
+) -> None:
+    """Prevent retrying an older failed resume after a newer version is ready."""
     client, _storage, processor = live_client
     first = upload(client).json()
-    assert client.post(f"/api/v1/sources/{first['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{first['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
 
     second = upload(client, replace=True).json()
     processor.fail_next = True
-    assert client.post(f"/api/v1/sources/{second['id']}/process", headers=auth()).status_code == 502
+    assert (
+        client.post(
+            f"/api/v1/sources/{second['id']}/process", headers=auth()
+        ).status_code
+        == 502
+    )
 
     third = upload(client, replace=True).json()
-    assert client.post(f"/api/v1/sources/{third['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{third['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
 
     stale_retry = client.post(f"/api/v1/sources/{second['id']}/process", headers=auth())
 
     assert stale_retry.status_code == 409
     assert stale_retry.json()["error"]["code"] == "source_superseded"
-    by_id = {item["id"]: item for item in client.get("/api/v1/sources", headers=auth()).json()}
+    by_id = {
+        item["id"]: item
+        for item in client.get("/api/v1/sources", headers=auth()).json()
+    }
     assert by_id[third["id"]]["listed"] is True
     assert by_id[second["id"]]["status"] == "failed"
 
 
-def test_concurrent_processing_request_does_not_duplicate_extraction(live_client):
+def test_concurrent_processing_request_does_not_duplicate_extraction(
+    live_client: LiveClient,
+) -> None:
+    """Use the attempt lease to reject a concurrent provider invocation."""
     client, _storage, processor = live_client
     source = upload(client).json()
     processor.block_next = True
@@ -363,7 +608,9 @@ def test_concurrent_processing_request_does_not_duplicate_extraction(live_client
             client.post, f"/api/v1/sources/{source['id']}/process", headers=auth()
         )
         assert processor.started.wait(timeout=5)
-        second_attempt = client.post(f"/api/v1/sources/{source['id']}/process", headers=auth())
+        second_attempt = client.post(
+            f"/api/v1/sources/{source['id']}/process", headers=auth()
+        )
         processor.release.set()
         first_response = first_attempt.result(timeout=10)
 
@@ -372,7 +619,10 @@ def test_concurrent_processing_request_does_not_duplicate_extraction(live_client
     assert first_response.status_code == 200
 
 
-def test_delete_during_processing_does_not_restore_the_source(live_client):
+def test_delete_during_processing_does_not_restore_the_source(
+    live_client: LiveClient,
+) -> None:
+    """Ensure a late provider response cannot restore a deleted source."""
     client, storage, processor = live_client
     source = upload(client).json()
     processor.block_next = True
@@ -388,25 +638,250 @@ def test_delete_during_processing_does_not_restore_the_source(live_client):
 
     assert deleted.status_code == 204
     assert processing_response.status_code == 404
-    assert client.get(f"/api/v1/sources/{source['id']}", headers=auth()).status_code == 404
+    assert (
+        client.get(f"/api/v1/sources/{source['id']}", headers=auth()).status_code == 404
+    )
     assert storage.objects == {}
 
 
-def test_deleting_a_source_purges_all_versions_and_retries_pending_deletes(live_client):
+def test_deleting_a_source_purges_all_versions_and_retries_pending_deletes(
+    live_client: LiveClient,
+) -> None:
+    """Tombstone every version and retry object cleanup after partial failure."""
     client, storage, _processor = live_client
     first = upload(client).json()
-    assert client.post(f"/api/v1/sources/{first['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{first['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
     second = upload(client, replace=True).json()
-    assert client.post(f"/api/v1/sources/{second['id']}/process", headers=auth()).status_code == 200
+    assert (
+        client.post(
+            f"/api/v1/sources/{second['id']}/process", headers=auth()
+        ).status_code
+        == 200
+    )
     storage.fail_delete_count = 1
 
     failed_delete = client.delete(f"/api/v1/sources/{first['id']}", headers=auth())
     assert failed_delete.status_code == 503
     assert len(storage.objects) == 1
-    assert client.get(f"/api/v1/sources/{second['id']}", headers=auth()).status_code == 404
+    assert (
+        client.get(f"/api/v1/sources/{second['id']}", headers=auth()).status_code == 404
+    )
 
     retried_delete = client.delete(f"/api/v1/sources/{second['id']}", headers=auth())
 
     assert retried_delete.status_code == 204
     listed = client.get("/api/v1/sources", headers=auth()).json()
-    assert all(item["status"] == "deleted" and item["listed"] is False for item in listed)
+    assert all(
+        item["status"] == "deleted" and item["listed"] is False for item in listed
+    )
+
+
+def test_conversations_snapshot_current_sources_and_keep_history_immutable(
+    live_client: LiveClient,
+) -> None:
+    """Persist resume-only and multi-JD turns without changing earlier scope."""
+    client, _storage, _processor = live_client
+    resume_one = upload_ready_source(client, kind="resume")
+    job_one = upload_ready_source(client, kind="job_description")
+    job_two = upload_ready_source(client, kind="job_description")
+    conversation_id = uuid4()
+    created = client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+    assert created.status_code == 201
+
+    resume_only_id = uuid4()
+    resume_only = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=resume_only_id,
+            question="What strengths are evidenced?",
+            resume_id=resume_one["id"],
+        ),
+    )
+    assert resume_only.status_code == 200
+    first_turn = resume_only.json()["turns"][0]
+    assert first_turn["sourceVersionIds"] == [resume_one["id"]]
+    assert first_turn["answer"]["kind"] == "text"
+    assert first_turn["answer"]["citations"] == [
+        {"sourceId": resume_one["id"], "page": 1}
+    ]
+    assert first_turn["model"] == "test-model"
+    assert first_turn["inputTokens"] == 123
+    assert first_turn["outputTokens"] == 45
+    assert first_turn["cachedTokens"] == 12
+    assert first_turn["latencyMs"] == 67
+
+    comparison_id = uuid4()
+    comparison = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=comparison_id,
+            question="Compare the selected roles.",
+            resume_id=resume_one["id"],
+            job_ids=[job_one["id"], job_two["id"]],
+        ),
+    )
+    assert comparison.status_code == 200
+    historical, current = comparison.json()["turns"]
+    assert historical["sourceVersionIds"] == [resume_one["id"]]
+    assert current["sourceVersionIds"] == [
+        resume_one["id"],
+        job_one["id"],
+        job_two["id"],
+    ]
+    assert current["answer"]["kind"] == "comparison"
+    assert len(current["answer"]["assessments"]) == 2
+
+    resume_two = upload_ready_source(client, kind="resume", replace=True)
+    new_turn = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Assess my fit for the role.",
+            resume_id=resume_two["id"],
+            job_ids=[job_two["id"]],
+        ),
+    )
+    assert new_turn.status_code == 200
+    turns = new_turn.json()["turns"]
+    assert turns[0]["sourceVersionIds"] == [resume_one["id"]]
+    assert turns[1]["sourceVersionIds"] == [
+        resume_one["id"],
+        job_one["id"],
+        job_two["id"],
+    ]
+    assert turns[2]["sourceVersionIds"] == [resume_two["id"], job_two["id"]]
+
+    foreign_read = client.get(
+        f"/api/v1/conversations/{conversation_id}", headers=auth("bob")
+    )
+    assert foreign_read.status_code == 404
+    foreign_turn = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth("bob"),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Read this conversation.",
+            resume_id=resume_two["id"],
+        ),
+    )
+    assert foreign_turn.status_code == 404
+
+
+def test_invalid_evidence_is_rejected_and_retry_keeps_the_same_snapshot(
+    live_client: LiveClient,
+) -> None:
+    """Do not return fabricated citations, and retry the accepted turn safely."""
+    client, _storage, _processor = live_client
+    resume = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+    inference = client.app.state.conversation_inference
+    inference.bad_next = True
+    request_id = uuid4()
+    payload = send_turn_payload(
+        request_id=request_id,
+        question="What strengths are evidenced?",
+        resume_id=resume["id"],
+    )
+
+    rejected = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=payload,
+    )
+    assert rejected.status_code == 502
+    assert rejected.json()["error"]["code"] == "unverifiable_answer"
+
+    retried = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=payload,
+    )
+    assert retried.status_code == 200
+    assert len(retried.json()["turns"]) == 1
+    assert retried.json()["turns"][0]["sourceVersionIds"] == [resume["id"]]
+
+    completed_retry = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=payload,
+    )
+    assert completed_retry.status_code == 200
+    assert len(completed_retry.json()["turns"]) == 1
+    assert len(inference.requests) == 2
+
+    conflicting_retry = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json={**payload, "question": "A different question."},
+    )
+    assert conflicting_retry.status_code == 409
+    assert conflicting_retry.json()["error"]["code"] == "idempotency_conflict"
+
+
+def test_stale_resume_and_foreign_job_versions_are_rejected(
+    live_client: LiveClient,
+) -> None:
+    """Require the active resume and reject any source outside the owner scope."""
+    client, _storage, _processor = live_client
+    upload_ready_source(client, kind="resume")
+    job = upload_ready_source(client, kind="job_description")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+
+    stale = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Assess my fit.",
+            resume_id=str(uuid4()),
+            job_ids=[job["id"]],
+        ),
+    )
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "stale_resume"
+
+    upload_ready_source(client, kind="resume", replace=True)
+    bob_conversation = uuid4()
+    assert (
+        client.post(
+            "/api/v1/conversations",
+            headers=auth("bob"),
+            json={"id": str(bob_conversation)},
+        ).status_code
+        == 201
+    )
+    bob_resume = upload(client, kind="resume", user="bob").json()
+    assert (
+        client.post(
+            f"/api/v1/sources/{bob_resume['id']}/process", headers=auth("bob")
+        ).status_code
+        == 200
+    )
+    foreign_job = client.post(
+        f"/api/v1/conversations/{bob_conversation}/turns",
+        headers=auth("bob"),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Assess my fit.",
+            resume_id=bob_resume["id"],
+            job_ids=[job["id"]],
+        ),
+    )
+    assert foreign_job.status_code == 409
+    assert foreign_job.json()["error"]["code"] == "stale_job_selection"

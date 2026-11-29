@@ -1,8 +1,8 @@
-import type { Conversation, SourceKind, SourceVersion } from "./mock/types";
+import type { Conversation, SourceKind, SourceVersion } from "./workspace-types";
 
 export type ApiResult<T> = { value: T; error?: never } | { value?: never; error: string };
 
-/** Multipart upload input; the browser File never leaves the mock session today. */
+/** Multipart upload input for either workspace adapter. */
 export interface UploadSourceRequest {
   kind: SourceKind;
   file: File;
@@ -15,6 +15,7 @@ export interface UploadSourceRequest {
  * to later turns. A backend must independently validate the active resume and jobs.
  */
 export interface SendTurnRequest {
+  clientTurnId: string;
   question: string;
   resumeSourceVersionId: string;
   jobDescriptionSourceVersionIds: readonly string[];

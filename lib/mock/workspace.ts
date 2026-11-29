@@ -2,6 +2,8 @@ import { getAnswer } from "./answers";
 import { fixtures, getFixture } from "./fixtures";
 import type { Conversation, Preview, SourceKind, SourceVersion, Turn } from "./types";
 import type { ApiResult, SendTurnRequest, UploadSourceRequest } from "../api-contracts";
+import type { WorkspaceAdapter } from "../workspace-adapter";
+import type { WorkspaceSnapshot } from "../workspace-types";
 
 export const MAX_PDF_SIZE = 10 * 1024 * 1024;
 export const MAX_QUESTION_LENGTH = 1500;
@@ -9,7 +11,8 @@ export const MAX_QUESTION_LENGTH = 1500;
 type SourceEntry = { source: SourceVersion; file?: File; url?: string; processing?: boolean };
 const wait = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 
-export class MockWorkspace {
+export class MockWorkspace implements WorkspaceAdapter {
+  readonly mode = "mock" as const;
   private readonly sources = new Map<string, SourceEntry>();
   private readonly conversations = new Map<string, Conversation>();
   private nextId = 0;
@@ -68,25 +71,27 @@ export class MockWorkspace {
     };
   }
 
-  async processSource(id: string, fail = false): Promise<void> {
+  async processSource(id: string, fail = false): Promise<ApiResult<SourceVersion>> {
     const entry = this.sources.get(id);
-    if (!entry?.file || entry.processing) return;
+    if (!entry?.file || entry.processing) {
+      return { error: "This source cannot be processed right now." };
+    }
     entry.processing = true;
     entry.source = { ...entry.source, status: "processing" };
     await wait(520);
     entry.processing = false;
-    if (!entry.source.listed) return;
+    if (!entry.source.listed) return { error: "This source is no longer available." };
 
     if (fail) {
       entry.source = { ...entry.source, status: "failed" };
-      return;
+      return { value: entry.source };
     }
 
     try {
       entry.url = URL.createObjectURL(new Blob([entry.file], { type: "application/pdf" }));
     } catch {
       entry.source = { ...entry.source, status: "failed" };
-      return;
+      return { value: entry.source };
     }
     entry.file = undefined;
     if (entry.source.kind === "resume") {
@@ -97,23 +102,28 @@ export class MockWorkspace {
       }
     }
     entry.source = { ...entry.source, status: "ready" };
+    return { value: entry.source };
   }
 
-  async removeSource(id: string): Promise<void> {
+  async removeSource(id: string): Promise<ApiResult<void>> {
     const entry = this.sources.get(id);
-    if (!entry) return;
+    if (!entry) return { error: "This source is no longer available." };
     if (entry.url) URL.revokeObjectURL(entry.url);
     entry.url = undefined;
     entry.file = undefined;
     entry.source = { ...entry.source, listed: false, status: "removed" };
+    return { value: undefined };
   }
 
-  async previewSource(id: string): Promise<Preview | undefined> {
+  async previewSource(id: string): Promise<ApiResult<Preview>> {
     const entry = this.sources.get(id);
-    if (entry?.source.status !== "ready") return;
+    if (entry?.source.status !== "ready") {
+      return { error: "This source is unavailable." };
+    }
     const fixture = getFixture(entry.source.fixture);
     const url = fixture ? `/fixtures/${fixture.key}.pdf` : entry.url;
-    if (url) return { source: entry.source, url, pages: fixture?.pages };
+    if (url) return { value: { source: entry.source, url, pages: fixture?.pages } };
+    return { error: "This source is unavailable." };
   }
 
   createConversation(): Conversation {
@@ -128,12 +138,21 @@ export class MockWorkspace {
     return Array.from(this.conversations.values()).filter(({ turns }) => turns.length > 0).reverse();
   }
 
-  readConversation(id: string): Conversation | undefined {
+  async initialize(): Promise<WorkspaceSnapshot> {
+    return { sources: this.listSources(), conversations: this.listConversations() };
+  }
+
+  async readConversation(id: string): Promise<Conversation | undefined> {
     return this.conversations.get(id);
   }
 
-  async sendTurn(id: string, request: SendTurnRequest, fail: boolean): Promise<ApiResult<Conversation>> {
-    const conversation = this.readConversation(id);
+  async sendTurn(
+    id: string,
+    request: SendTurnRequest,
+    options: { simulateFailure?: boolean } = {},
+  ): Promise<ApiResult<Conversation>> {
+    const conversation = await this.readConversation(id);
+    const fail = options.simulateFailure ?? false;
     const text = request.question.trim();
     if (!conversation || !text || text.length > MAX_QUESTION_LENGTH) {
       return { error: "Enter a question between 1 and 1,500 characters." };

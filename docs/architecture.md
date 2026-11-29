@@ -36,9 +36,23 @@ Every database operation filters by the verified workspace owner and document ow
 
 ## Database access
 
-Create a SQLAlchemy `AsyncEngine` and `async_sessionmaker` at application startup. Use short `AsyncSession.begin()` scopes for related writes and explicit `select()` queries for reads. Do not keep a transaction open while calling OpenAI or S3. Model relationships with explicit loading; configure async-sensitive relationships to raise on implicit lazy loads. Alembic migrations define ordinary PostgreSQL tables and constraints without foreign keys into provider-owned Auth schemas.
+Create a SQLAlchemy `AsyncEngine` and `async_sessionmaker` at application startup. Use short `AsyncSession.begin()` scopes for related writes and explicit `select()` queries for reads. Do not keep a transaction open while calling OpenAI or S3. Model relationships with explicit loading; configure async-sensitive relationships to raise on implicit lazy loads. Alembic uses SQLAlchemy's synchronous engine with psycopg 3; `create_engine()` and `create_async_engine()` select the appropriate psycopg mode from the same `postgresql+psycopg` URL. SQLite migration checks translate `sqlite+aiosqlite` URLs to the synchronous `sqlite` driver. Alembic migrations define ordinary PostgreSQL tables and constraints without foreign keys into provider-owned Auth schemas.
+
+On Windows, psycopg's async runtime requires `SelectorEventLoop`. The documented Uvicorn development command uses `--reload`, which selects that loop; Linux and Docker production startup remain unchanged.
 
 Use parameterized SQLAlchemy Core/text queries only where a focused raw SQL statement is clearer. Do not add an ORM-independent repository framework. Turn/source-snapshot writes use a unique `client_turn_id` and immutable `turn_sources` associations so retries cannot create duplicate persisted turns.
+
+## Backend module responsibilities
+
+Keep `app/api/` limited to HTTP routes, request parsing, authentication/resource dependencies, and response headers. `app/services/sources.py` owns source queries, ownership checks, lifecycle rules, short transaction scopes, and orchestration of the storage and processing clients. Service functions receive the request-scoped `AsyncSession` and required provider/settings values explicitly; they do not import FastAPI requests or raise HTTP exceptions. Central handlers translate safe application errors into the existing response envelope.
+
+Keep `app/models.py`, `app/schemas.py`, `app/auth.py`, `app/pdf_validation.py`, `app/services/storage.py`, and `app/services/processor.py` as separate persistence, contract, identity, validation, and provider boundaries. The API does not construct SQL. Avoid extra repository, mapping, or Unit of Work layers.
+
+The FastAPI lifespan creates one async engine/session factory and process-scoped provider clients, then disposes/closes resources at shutdown. Each request gets its own `AsyncSession`; concurrent work never shares mutable sessions. Database locks/claims are committed before external calls, and results are checked against the current owner, latest source version, and processing attempt before activation.
+
+## Python quality gates
+
+Handwritten backend Python uses Python 3.12, Google-style PEP 257 docstrings, explicit parameter/return types, and Ruff formatting at 88 characters. Ruff enforces the configured style, correctness, documentation, annotation, naming, security, async, simplification, comprehension, and Ruff-specific rule families. The only test-specific security exceptions cover assertions and synthetic credentials. Pyright checks `app/` in standard mode. GitHub Actions runs these offline checks with SQLite migration consistency and PostgreSQL SQL rendering; neither substitutes for a live PostgreSQL/provider integration check.
 
 ## Object storage and PDF processing
 
@@ -55,6 +69,8 @@ The frontend continues to use typed requests through a small `WorkspaceAdapter`.
 Every turn request includes the active resume version, currently selected ready job versions and a `clientTurnId`. The backend resolves the authenticated owner's active ready resume itself, rejects a missing/stale/unready resume, and validates every selected JD. Resume-only conversations are valid. The backend saves a pending turn and its immutable source snapshot in a short transaction before inference, then writes the validated result or failure in a later transaction. Changing selection or replacing a resume affects later turns only.
 
 Historical answers and citations retain their source-version IDs. Prior assistant output is continuity context, never document evidence. Each new answer can cite only evidence IDs from the documents selected for that turn. Resolving an evidence ID to a source/page citation checks version membership and page range; model-generated excerpts are not claimed to be independently verified against the PDF.
+
+Completed turn responses include the configured model, available input/output/cached token counts and provider latency for the authenticated workspace owner. The workspace does not display these metrics by default; they support live verification and later usage reporting. Provider request IDs, prompts and document content are not returned.
 
 ## Document intelligence and inference
 
@@ -104,4 +120,4 @@ Bound upload bytes/pages, question length, total model context, output tokens, t
 
 ## Portability notes
 
-Use standard PostgreSQL types, constraints and Alembic migrations. Keep the Auth issuer/JWKS URL, runtime and migration database URLs, S3 endpoint/region/addressing style/bucket/credentials, and OpenAI settings in configuration. The runtime database role should have only the required application data permissions; Alembic may use a separate schema-owner role. A later AWS migration replaces Supabase Auth with Cognito, the Postgres endpoint with RDS, and the object-storage endpoint/credentials with S3; it does not require a second storage implementation or application-wide provider abstraction. The Cognito change must also validate Cognito access-token-specific claims such as `token_use` and `client_id`, not only issuer and JWKS.
+Use standard PostgreSQL types, constraints and Alembic migrations. Keep the Auth issuer/JWKS URL, runtime and migration database URLs, S3 endpoint/region/addressing style/bucket/credentials, and OpenAI settings in configuration. The runtime database role should have only the required application data permissions; Alembic may use a separate schema-owner role. Migrations that add application tables must grant the runtime role only the CRUD permissions those services use. A later AWS migration replaces Supabase Auth with Cognito, the Postgres endpoint with RDS, and the object-storage endpoint/credentials with S3; it does not require a second storage implementation or application-wide provider abstraction. The Cognito change must also validate Cognito access-token-specific claims such as `token_use` and `client_id`, not only issuer and JWKS.

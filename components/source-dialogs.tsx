@@ -10,10 +10,11 @@ interface UploadDialogProps {
   onClose: () => void;
   restoreTo: RefObject<HTMLElement | null>;
   hasResume: boolean;
+  persistent?: boolean;
   onUpload: (kind: SourceKind, file: File, replace: boolean) => Promise<string | undefined>;
 }
 
-export function UploadDialog({ onClose, restoreTo, hasResume, onUpload }: UploadDialogProps) {
+export function UploadDialog({ onClose, restoreTo, hasResume, persistent = false, onUpload }: UploadDialogProps) {
   const [kind, setKind] = useState<SourceKind>("resume");
   const [file, setFile] = useState<File>();
   const [replace, setReplace] = useState(false);
@@ -43,7 +44,9 @@ export function UploadDialog({ onClose, restoreTo, hasResume, onUpload }: Upload
 
   return (
     <DialogFrame open onClose={onClose} title="Add sources" restoreTo={restoreTo}
-      description="Add a resume or job description. Your PDF stays in this browser session.">
+      description={persistent
+        ? "Add a resume or job description. PDFs are stored privately for your authenticated workspace."
+        : "Add a resume or job description. Your PDF stays in this browser session."}>
       <form onSubmit={submit} className="upload-form">
         <label className="form-label" htmlFor="source-type">Document type</label>
         <select id="source-type" value={kind} onChange={(event) => {
@@ -61,7 +64,7 @@ export function UploadDialog({ onClose, restoreTo, hasResume, onUpload }: Upload
         {replacing && (
           <label className="replace-check">
             <input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} />
-            <span>Replace the active resume for new chats. Existing chats keep their original version.</span>
+            <span>Replace the active resume for new messages. Earlier turns keep their original version.</span>
           </label>
         )}
         {error && <p role="alert" className="inline-error">{error}</p>}

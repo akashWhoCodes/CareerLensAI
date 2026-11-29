@@ -15,7 +15,7 @@ CareerLensAI lets a candidate upload a resume and multiple job descriptions (JDs
 
 ## P1: enhancements within or after v0.1 if time permits
 - Protected hosted demo on Fly.io, GitHub Actions CI/CD. No unrestricted public live inference. Finalise Supabase Auth or restricted demo access first.
-- Resume-centric prompt-cache reuse and usage logging: cache-aware prompt construction is baseline; explicit cache controls and Files API reuse are preferred where verified and privacy-compatible. Cache misses must not break the product.
+- Resume-centric prompt-cache reuse: cache-aware prompt construction is baseline; explicit cache controls and Files API reuse are optional where verified and privacy-compatible. Cache misses must not break the product. Completed turns persist and return available model, token and latency metadata to the authenticated owner; the workspace does not display it by default.
 - Expandable measured processing insights, real SSE streaming, dark theme.
 
 ## Out of scope for v0.1

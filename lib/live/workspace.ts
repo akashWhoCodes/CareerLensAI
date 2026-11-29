@@ -1,0 +1,257 @@
+import type { ApiResult, SendTurnRequest, UploadSourceRequest } from "../api-contracts";
+import type { WorkspaceAdapter } from "../workspace-adapter";
+import type {
+  Answer,
+  Conversation,
+  Preview,
+  SourceKind,
+  SourceStatus,
+  SourceVersion,
+  WorkspaceSnapshot,
+} from "../workspace-types";
+
+interface ApiSourceVersion {
+  id: string;
+  kind: "resume" | "job_description";
+  name: string;
+  version: number;
+  status: "uploading" | "processing" | "extracting" | "ready" | "failed" | "deleted" | "deletion_pending";
+  page_count: number;
+  listed: boolean;
+}
+
+interface ApiTurn {
+  question: string;
+  answer: Answer;
+  sourceVersionIds: string[];
+}
+
+interface ApiConversation {
+  id: string;
+  title: string;
+  turns: ApiTurn[];
+}
+
+interface ApiConversationSummary {
+  id: string;
+  title: string;
+}
+
+interface ApiWorkspace {
+  sources: ApiSourceVersion[];
+  conversations: ApiConversationSummary[];
+}
+
+interface ApiErrorBody {
+  error?: { code?: string; message?: string };
+}
+
+const errorMessages: Record<string, string> = {
+  active_resume_required: "Add and wait for a ready active resume before asking a question.",
+  stale_resume: "The active resume changed. Review Sources and retry.",
+  stale_job_selection: "One or more selected job descriptions are unavailable. Review Sources.",
+  turn_in_progress: "This question is still being answered. Wait a moment and retry.",
+  unverifiable_answer: "The answer could not be verified. Please retry.",
+  inference_unavailable: "The answer could not be generated. Please retry.",
+  source_not_found: "This source is unavailable.",
+  invalid_pdf: "This PDF could not be processed. Choose another file and retry.",
+  file_too_large: "Choose a PDF that is 10 MB or smaller.",
+};
+
+export class LiveWorkspace implements WorkspaceAdapter {
+  readonly mode = "live" as const;
+  private readonly sources = new Map<string, SourceVersion>();
+  private readonly conversations = new Map<string, Conversation>();
+
+  constructor(private readonly getAccessToken: () => Promise<string>) {}
+
+  async initialize(): Promise<WorkspaceSnapshot> {
+    const result = await this.request<ApiWorkspace>("api/v1/workspace");
+    if (!result.value) throw new Error(result.error);
+    const sources = result.value.sources.map((source) => this.mapSource(source));
+    const conversations = result.value.conversations.map((conversation) => ({
+      ...conversation,
+      turns: [],
+    }));
+    sources.forEach((source) => this.sources.set(source.id, source));
+    conversations.forEach((conversation) => this.conversations.set(conversation.id, conversation));
+    return { sources, conversations };
+  }
+
+  listSources(): SourceVersion[] {
+    return [...this.sources.values()];
+  }
+
+  listConversations(): Conversation[] {
+    return [...this.conversations.values()].filter(({ turns }) => turns.length > 0);
+  }
+
+  createConversation(): Conversation {
+    const conversation: Conversation = {
+      id: crypto.randomUUID(),
+      title: "New conversation",
+      turns: [],
+    };
+    this.conversations.set(conversation.id, conversation);
+    return conversation;
+  }
+
+  async readConversation(id: string): Promise<Conversation | undefined> {
+    const result = await this.request<ApiConversation>(`api/v1/conversations/${id}`);
+    if (!result.value) return undefined;
+    const conversation = this.mapConversation(result.value);
+    this.conversations.set(id, conversation);
+    return conversation;
+  }
+
+  async addFile({ kind, file, replaceActiveResume }: UploadSourceRequest): Promise<ApiResult<SourceVersion>> {
+    const form = new FormData();
+    form.set("kind", this.toApiKind(kind));
+    form.set("replaceActiveResume", String(replaceActiveResume));
+    form.set("file", file, file.name);
+    const result = await this.request<ApiSourceVersion>("api/v1/sources", {
+      method: "POST",
+      body: form,
+    });
+    if (!result.value) return { error: result.error };
+    return { value: this.rememberSource(result.value) };
+  }
+
+  async processSource(id: string): Promise<ApiResult<SourceVersion>> {
+    const current = this.sources.get(id);
+    if (current) this.sources.set(id, { ...current, status: "processing" });
+    const result = await this.request<ApiSourceVersion>(`api/v1/sources/${id}/process`, {
+      method: "POST",
+    });
+    if (!result.value) {
+      const failed = this.sources.get(id);
+      if (failed) this.sources.set(id, { ...failed, status: "failed" });
+      return { error: result.error };
+    }
+    return { value: this.rememberSource(result.value) };
+  }
+
+  async removeSource(id: string): Promise<ApiResult<void>> {
+    const result = await this.request<void>(`api/v1/sources/${id}`, { method: "DELETE" });
+    if (result.error) return { error: result.error };
+    const previous = this.sources.get(id);
+    if (previous) {
+      this.sources.set(id, { ...previous, listed: false, status: "removed" });
+    }
+    return { value: undefined };
+  }
+
+  async previewSource(id: string): Promise<ApiResult<Preview>> {
+    const source = this.sources.get(id);
+    if (!source || source.status !== "ready") return { error: "This source is unavailable." };
+    const result = await this.request<{ url: string }>(`api/v1/sources/${id}/preview`);
+    if (!result.value) return { error: result.error };
+    return { value: { source, url: result.value.url } };
+  }
+
+  async sendTurn(
+    id: string,
+    request: SendTurnRequest,
+  ): Promise<ApiResult<Conversation>> {
+    const created = await this.request<ApiConversation>("api/v1/conversations", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!created.value) return { error: created.error };
+    const result = await this.request<ApiConversation>(`api/v1/conversations/${id}/turns`, {
+      method: "POST",
+      body: JSON.stringify({
+        clientTurnId: request.clientTurnId,
+        question: request.question,
+        resumeSourceVersionId: request.resumeSourceVersionId,
+        jobDescriptionSourceVersionIds: request.jobDescriptionSourceVersionIds,
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!result.value) return { error: result.error };
+    const conversation = this.mapConversation(result.value);
+    this.conversations.set(id, conversation);
+    return { value: conversation };
+  }
+
+  dispose(): void {}
+
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+  ): Promise<ApiResult<T>> {
+    try {
+      const token = await this.getAccessToken();
+      const headers = new Headers(init.headers);
+      headers.set("Authorization", `Bearer ${token}`);
+      const response = await fetch(`/api/backend/${path}`, {
+        ...init,
+        headers,
+        cache: "no-store",
+      });
+      if (response.status === 204) return { value: undefined as T };
+      const body = await response.json() as T | ApiErrorBody;
+      if (!response.ok) {
+        const error = body as ApiErrorBody;
+        const code = error.error?.code;
+        return {
+          error: (code && errorMessages[code])
+            || error.error?.message
+            || "The request could not be completed. Please retry.",
+        };
+      }
+      return { value: body as T };
+    } catch {
+      return { error: "The service could not be reached. Check your connection and retry." };
+    }
+  }
+
+  private rememberSource(source: ApiSourceVersion): SourceVersion {
+    const mapped = this.mapSource(source);
+    if (mapped.kind === "resume" && mapped.status === "ready" && mapped.listed) {
+      for (const [id, existing] of this.sources) {
+        if (existing.kind === "resume" && existing.status === "ready" && existing.listed) {
+          this.sources.set(id, { ...existing, listed: false });
+        }
+      }
+    }
+    this.sources.set(mapped.id, mapped);
+    return mapped;
+  }
+
+  private mapSource(source: ApiSourceVersion): SourceVersion {
+    const status: SourceStatus = source.status === "ready"
+      ? "ready"
+      : source.status === "failed"
+        ? "failed"
+        : source.status === "deleted" || source.status === "deletion_pending"
+          ? "removed"
+          : "processing";
+    return {
+      id: source.id,
+      name: source.name,
+      version: source.version,
+      kind: source.kind === "job_description" ? "job" : "resume",
+      detail: `${source.kind === "job_description" ? "Job description" : "Resume"} PDF, ${source.page_count} ${source.page_count === 1 ? "page" : "pages"}`,
+      status,
+      listed: source.listed,
+    };
+  }
+
+  private mapConversation(conversation: ApiConversation): Conversation {
+    return {
+      id: conversation.id,
+      title: conversation.title,
+      turns: conversation.turns.map((turn) => ({
+        question: turn.question,
+        answer: turn.answer,
+        sourceVersionIds: turn.sourceVersionIds,
+      })),
+    };
+  }
+
+  private toApiKind(kind: SourceKind): "resume" | "job_description" {
+    return kind === "job" ? "job_description" : "resume";
+  }
+}

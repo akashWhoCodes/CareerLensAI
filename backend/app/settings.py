@@ -1,3 +1,5 @@
+"""Environment-backed API, database, storage, and processing configuration."""
+
 from __future__ import annotations
 
 from typing import Literal
@@ -7,7 +9,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
+    """Validated server configuration with sensitive values kept as secrets."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", case_sensitive=False
+    )
 
     database_url: SecretStr = SecretStr(
         "postgresql+psycopg://careerlens_app:replace-me@localhost:54322/postgres"
@@ -29,3 +35,4 @@ class Settings(BaseSettings):
     max_pdf_pages: int = Field(default=20, ge=1, le=100)
     presigned_url_ttl_seconds: int = Field(default=300, ge=30, le=3600)
     processing_lease_seconds: int = Field(default=300, ge=180, le=1800)
+    max_inference_context_chars: int = Field(default=120_000, ge=10_000, le=500_000)
