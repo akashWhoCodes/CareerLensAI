@@ -9,7 +9,9 @@ from uuid import UUID
 
 import jwt
 from jwt import PyJWKClient, PyJWTError
+from jwt.exceptions import PyJWKClientConnectionError, PyJWKSetError
 
+from app.errors import IdentityProviderUnavailableError
 from app.settings import Settings
 
 
@@ -43,7 +45,7 @@ class JwtAuthenticator:
         self._jwks = PyJWKClient(
             settings.auth_jwks_url,
             timeout=5,
-            cache_keys=True,
+            cache_keys=False,
             max_cached_keys=16,
             lifespan=300,
         )
@@ -76,5 +78,7 @@ class JwtAuthenticator:
             return Principal(user_id=UUID(claims["sub"]))
         except AuthenticationError:
             raise
+        except (PyJWKClientConnectionError, PyJWKSetError) as error:
+            raise IdentityProviderUnavailableError() from error
         except (PyJWTError, OSError, TimeoutError, ValueError, KeyError) as error:
             raise AuthenticationError("Invalid access token") from error

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from threading import Event
@@ -13,17 +14,22 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
+from pydantic import ValidationError
 from pypdf import PdfWriter
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.auth import AuthenticationError, Principal
 from app.database import Base
+from app.errors import IdentityProviderUnavailableError
 from app.main import create_app
+from app.models import Conversation, Turn
 from app.schemas import (
     ConversationalAnswerDraft,
     EvidenceFindingDraft,
     ProcessedDocumentV1,
     RoleAssessmentDraft,
+    SendTurnApiRequest,
 )
 from app.services.inference import (
     EvidenceRecord,
@@ -145,17 +151,25 @@ class FakeConversationInference:
     """Return deterministic answers that cite only current request evidence."""
 
     def __init__(self) -> None:
-        """Initialize call tracking and one-shot invalid output support."""
+        """Initialize call tracking and deterministic block/failure controls."""
         self.requests: list[InferenceRequest] = []
         self.bad_next = False
+        self.block_next = False
+        self.started = Event()
+        self.release = Event()
 
     async def answer(self, request: InferenceRequest) -> InferenceResult:
         """Return a valid synthetic answer or a fabricated citation on demand."""
         self.requests.append(request)
+        if self.block_next:
+            self.block_next = False
+            self.started.set()
+            await asyncio.to_thread(self.release.wait, 8)
         if self.bad_next:
             self.bad_next = False
             answer = ConversationalAnswerDraft(
                 kind="text",
+                grounding_basis="document_evidence",
                 heading="Unverified",
                 intro="This should not be returned.",
                 assessments=[],
@@ -194,6 +208,7 @@ class FakeConversationInference:
                 ]
                 answer = ConversationalAnswerDraft(
                     kind="fit" if len(assessments) == 1 else "comparison",
+                    grounding_basis="document_evidence",
                     heading="Evidence-based role assessment",
                     intro=(
                         "The assessment uses the selected resume and job descriptions."
@@ -205,6 +220,7 @@ class FakeConversationInference:
             else:
                 answer = ConversationalAnswerDraft(
                     kind="text",
+                    grounding_basis="document_evidence",
                     heading="Resume-based guidance",
                     intro="The selected resume includes this evidence.",
                     assessments=[],
@@ -365,7 +381,7 @@ def test_authenticated_upload_process_and_preview_are_owner_scoped(
     )
     assert (
         client.delete(
-            f"/api/v1/sources/{source['id']}", headers=auth("bob")
+            f"/api/v1/sources/groups/{source['source_id']}", headers=auth("bob")
         ).status_code
         == 404
     )
@@ -435,6 +451,40 @@ def test_anonymous_source_upload_is_rejected(live_client: LiveClient) -> None:
     )
 
     assert response.status_code == 401
+
+
+def test_identity_provider_outage_returns_retryable_sanitized_503(
+    live_client: LiveClient,
+) -> None:
+    """Distinguish a JWKS outage from an invalid credential response."""
+    client, _storage, _processor = live_client
+
+    class UnavailableAuthenticator:
+        async def authenticate(self, _token: str) -> Principal:
+            raise IdentityProviderUnavailableError()
+
+    client.app.state.authenticator = UnavailableAuthenticator()
+    response = client.get("/api/v1/workspace", headers=auth())
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "identity_provider_unavailable",
+            "message": "Authentication is temporarily unavailable. Please retry.",
+        }
+    }
+
+
+def test_invalid_bearer_token_remains_401(live_client: LiveClient) -> None:
+    """Keep bad or expired bearer tokens distinct from provider outages."""
+    client, _storage, _processor = live_client
+
+    response = client.get(
+        "/api/v1/workspace", headers={"Authorization": "Bearer unknown-token"}
+    )
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_access_token"
 
 
 def test_upload_request_body_limit_rejects_oversized_multipart_before_parsing(
@@ -527,6 +577,60 @@ def test_failed_resume_replacement_does_not_displace_active_version(
     )
     assert retried.status_code == 200
     assert retried.json()["listed"] is True
+
+
+def test_removing_failed_resume_version_preserves_active_resume_and_history(
+    live_client: LiveClient,
+) -> None:
+    """Remove a failed replacement without deleting its logical source history."""
+    client, storage, processor = live_client
+    active = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    assert (
+        client.post(
+            "/api/v1/conversations",
+            headers=auth(),
+            json={"id": str(conversation_id)},
+        ).status_code
+        == 201
+    )
+    turn = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Summarize my resume evidence.",
+            resume_id=str(active["id"]),
+        ),
+    )
+    assert turn.status_code == 200
+    citation = turn.json()["turns"][0]["answer"]["citations"][0]
+    assert citation["verificationStatus"] == "unverified"
+    assert citation["verificationReason"] == "no_selectable_text"
+
+    object_keys_before_replacement = set(storage.objects)
+    replacement = upload(client, kind="resume", replace=True).json()
+    failed_object_key = (set(storage.objects) - object_keys_before_replacement).pop()
+    processor.fail_next = True
+    failed = client.post(f"/api/v1/sources/{replacement['id']}/process", headers=auth())
+    assert failed.status_code == 502
+
+    removed = client.delete(
+        f"/api/v1/sources/versions/{replacement['id']}", headers=auth()
+    )
+
+    assert removed.status_code == 204
+    sources = client.get("/api/v1/sources", headers=auth()).json()
+    assert len(sources) == 1
+    assert sources[0]["id"] == str(active["id"])
+    assert sources[0]["source_id"] == str(active["source_id"])
+    assert sources[0]["status"] == "ready"
+    assert sources[0]["listed"] is True
+    assert failed_object_key not in storage.objects
+    history = client.get(
+        f"/api/v1/conversations/{conversation_id}", headers=auth()
+    ).json()
+    assert history["turns"][0]["sourceVersionIds"] == [str(active["id"])]
 
 
 def test_invalid_processor_page_count_is_not_marked_ready(
@@ -632,7 +736,9 @@ def test_delete_during_processing_does_not_restore_the_source(
             client.post, f"/api/v1/sources/{source['id']}/process", headers=auth()
         )
         assert processor.started.wait(timeout=5)
-        deleted = client.delete(f"/api/v1/sources/{source['id']}", headers=auth())
+        deleted = client.delete(
+            f"/api/v1/sources/groups/{source['source_id']}", headers=auth()
+        )
         processor.release.set()
         processing_response = processing.result(timeout=10)
 
@@ -665,14 +771,18 @@ def test_deleting_a_source_purges_all_versions_and_retries_pending_deletes(
     )
     storage.fail_delete_count = 1
 
-    failed_delete = client.delete(f"/api/v1/sources/{first['id']}", headers=auth())
+    failed_delete = client.delete(
+        f"/api/v1/sources/groups/{first['source_id']}", headers=auth()
+    )
     assert failed_delete.status_code == 503
     assert len(storage.objects) == 1
     assert (
         client.get(f"/api/v1/sources/{second['id']}", headers=auth()).status_code == 404
     )
 
-    retried_delete = client.delete(f"/api/v1/sources/{second['id']}", headers=auth())
+    retried_delete = client.delete(
+        f"/api/v1/sources/groups/{second['source_id']}", headers=auth()
+    )
 
     assert retried_delete.status_code == 204
     listed = client.get("/api/v1/sources", headers=auth()).json()
@@ -710,7 +820,12 @@ def test_conversations_snapshot_current_sources_and_keep_history_immutable(
     assert first_turn["sourceVersionIds"] == [resume_one["id"]]
     assert first_turn["answer"]["kind"] == "text"
     assert first_turn["answer"]["citations"] == [
-        {"sourceId": resume_one["id"], "page": 1}
+        {
+            "sourceId": resume_one["id"],
+            "page": 1,
+            "verificationStatus": "unverified",
+            "verificationReason": "no_selectable_text",
+        }
     ]
     assert first_turn["model"] == "test-model"
     assert first_turn["inputTokens"] == 123
@@ -829,6 +944,188 @@ def test_invalid_evidence_is_rejected_and_retry_keeps_the_same_snapshot(
     )
     assert conflicting_retry.status_code == 409
     assert conflicting_retry.json()["error"]["code"] == "idempotency_conflict"
+
+    independent_request = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Give general career guidance.",
+            resume_id=resume["id"],
+        ),
+    )
+    assert independent_request.status_code == 200
+
+
+def test_conversation_rejects_concurrent_distinct_turns_and_recovers(
+    live_client: LiveClient,
+) -> None:
+    """Serialize inference per conversation and allow a later turn to proceed."""
+    client, _storage, _processor = live_client
+    resume = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+    inference = client.app.state.conversation_inference
+    inference.block_next = True
+    endpoint = f"/api/v1/conversations/{conversation_id}/turns"
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(
+            client.post,
+            endpoint,
+            headers=auth(),
+            json=send_turn_payload(
+                request_id=uuid4(), question="First question", resume_id=resume["id"]
+            ),
+        )
+        assert inference.started.wait(timeout=5)
+        second = client.post(
+            endpoint,
+            headers=auth(),
+            json=send_turn_payload(
+                request_id=uuid4(), question="Second question", resume_id=resume["id"]
+            ),
+        )
+        inference.release.set()
+        first_response = first.result(timeout=10)
+
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "turn_in_progress"
+    assert first_response.status_code == 200
+    later = client.post(
+        endpoint,
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(), question="A later question", resume_id=resume["id"]
+        ),
+    )
+    assert later.status_code == 200
+    assert len(inference.requests) == 2
+
+
+def test_abandoned_conversation_turn_expires_and_allows_a_new_request(
+    live_client: LiveClient,
+) -> None:
+    """Mark a turn with an expired processing lease failed before retrying."""
+    client, _storage, _processor = live_client
+    resume = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+    session_factory = client.app.state.session_factory
+    abandoned_request_id = uuid4()
+
+    async def create_abandoned_turn() -> None:
+        async with session_factory() as session, session.begin():
+            conversation = await session.scalar(
+                select(Conversation).where(Conversation.id == conversation_id)
+            )
+            assert conversation is not None
+            session.add(
+                Turn(
+                    conversation_id=conversation_id,
+                    request_id=abandoned_request_id,
+                    sequence=1,
+                    question="Abandoned request",
+                    status="processing",
+                    processing_started_at=datetime.now(UTC) - timedelta(hours=1),
+                )
+            )
+
+    asyncio.run(create_abandoned_turn())
+    response = client.post(
+        f"/api/v1/conversations/{conversation_id}/turns",
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Continue after the abandoned request.",
+            resume_id=resume["id"],
+        ),
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["turns"]) == 1
+
+
+def test_job_selection_limit_is_enforced_before_inference(
+    live_client: LiveClient,
+) -> None:
+    """Accept the documented boundary and reject oversized requests at API input."""
+    client, _storage, _processor = live_client
+    resume = upload_ready_source(client, kind="resume")
+    conversation_id = uuid4()
+    client.post(
+        "/api/v1/conversations", headers=auth(), json={"id": str(conversation_id)}
+    )
+    endpoint = f"/api/v1/conversations/{conversation_id}/turns"
+    inference = client.app.state.conversation_inference
+    ids = [str(uuid4()) for _ in range(40)]
+    at_limit = client.post(
+        endpoint,
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Assess these roles.",
+            resume_id=resume["id"],
+            job_ids=ids,
+        ),
+    )
+    assert at_limit.status_code == 409
+    assert at_limit.json()["error"]["code"] == "stale_job_selection"
+    assert inference.requests == []
+
+    oversized = client.post(
+        endpoint,
+        headers=auth(),
+        json=send_turn_payload(
+            request_id=uuid4(),
+            question="Assess these roles.",
+            resume_id=resume["id"],
+            job_ids=[*ids, str(uuid4())],
+        ),
+    )
+    assert oversized.status_code == 422
+    assert oversized.json()["error"]["code"] == "invalid_request"
+    assert inference.requests == []
+
+    request = SendTurnApiRequest.model_validate(
+        {
+            "clientTurnId": str(uuid4()),
+            "question": "Assess these roles.",
+            "resumeSourceVersionId": resume["id"],
+            "jobDescriptionSourceVersionIds": ids,
+        }
+    )
+    assert len(request.job_description_source_version_ids) == 40
+    valid_output = ConversationalAnswerDraft(
+        kind="comparison",
+        grounding_basis="document_evidence",
+        heading="Comparison",
+        intro="Assessment",
+        assessments=[
+            RoleAssessmentDraft(job_version_id=str(uuid4()), findings=[])
+            for _ in range(40)
+        ],
+        steps=[],
+        evidence_ids=[],
+    )
+    assert len(valid_output.assessments) == 40
+    with pytest.raises(ValidationError):
+        ConversationalAnswerDraft(
+            kind="comparison",
+            grounding_basis="document_evidence",
+            heading="Comparison",
+            intro="Assessment",
+            assessments=[
+                RoleAssessmentDraft(job_version_id=str(uuid4()), findings=[])
+                for _ in range(41)
+            ],
+            steps=[],
+            evidence_ids=[],
+        )
 
 
 def test_stale_resume_and_foreign_job_versions_are_rejected(

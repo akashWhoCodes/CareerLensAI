@@ -74,14 +74,25 @@ def test_postgres_migration_grants_runtime_table_privileges(
     command.upgrade(config, "head", sql=True)
 
     sql = output.getvalue()
-    assert (
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.conversations, "
-        'public.turns, public.turn_sources TO "runtime_app"'
-    ) in sql
-    for table in ("conversations", "turns", "turn_sources"):
+    assert 'GRANT USAGE ON SCHEMA public TO "runtime_app"' in sql
+    for table in (
+        "workspaces",
+        "document_sources",
+        "document_versions",
+        "conversations",
+        "turns",
+        "turn_sources",
+    ):
+        assert (
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.{table} "
+            'TO "runtime_app"'
+        ) in sql
         assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY" in sql
         assert (
-            f"CREATE POLICY careerlens_backend_access ON public.{table} "
+            f"AND tablename = '{table}' AND policyname = 'careerlens_runtime_access'"
+        ) in sql
+        assert (
+            f"CREATE POLICY careerlens_runtime_access ON public.{table} "
             'TO "runtime_app" USING (true) WITH CHECK (true)'
         ) in sql
 

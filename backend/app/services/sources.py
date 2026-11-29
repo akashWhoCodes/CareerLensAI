@@ -22,8 +22,14 @@ from app.errors import (
     StorageUnavailableError,
     UploadTooLargeError,
 )
-from app.models import DocumentVersion, Source, SourceKind, Workspace
-from app.pdf_validation import PdfInspection, PdfValidationError, inspect_pdf
+from app.models import DocumentVersion, Source, SourceKind, TurnSource, Workspace
+from app.pdf_validation import (
+    PdfInspection,
+    PdfValidationError,
+    excerpt_matches_page_text,
+    extract_pdf_page_texts,
+    inspect_pdf,
+)
 from app.schemas import PreviewResponse, ProcessedDocumentV1, SourceVersionResponse
 from app.services.processor import DocumentProcessor, ProcessorError
 from app.services.storage import DocumentStorage, StorageError
@@ -397,6 +403,7 @@ async def complete_processing(
     principal: Principal,
     claim: ProcessingClaim,
     document: ProcessedDocumentV1,
+    evidence_verification: dict[str, dict[str, str]],
 ) -> SourceVersionResponse:
     """Persist validated evidence and activate it only for the latest attempt.
 
@@ -451,7 +458,9 @@ async def complete_processing(
                 for active in active_versions:
                     active.is_active = False
                 await session.flush()
-            current.processed_document = document.model_dump(mode="json")
+            processed_document = document.model_dump(mode="json")
+            processed_document["evidence_verification"] = evidence_verification
+            current.processed_document = processed_document
             current.status = "ready"
             current.error_code = None
             current.ready_at = datetime.now(UTC)
@@ -654,6 +663,7 @@ async def process_source(
 
     try:
         pdf_bytes = await storage.get(claim.object_key)
+        page_texts = await asyncio.to_thread(extract_pdf_page_texts, pdf_bytes)
         document = await processor.process_pdf(
             pdf_bytes, kind=claim.kind, page_count=claim.page_count
         )
@@ -665,12 +675,66 @@ async def process_source(
         page_numbers = {page.page_number for page in document.pages}
         if page_numbers != set(range(1, claim.page_count + 1)):
             raise ProcessorError("Document processor returned incomplete pages")
-    except (StorageError, ProcessorError, ValidationError) as error:
+        evidence_verification = _build_evidence_verification(document, page_texts)
+    except (StorageError, PdfValidationError, ProcessorError, ValidationError) as error:
         await mark_processing_failed(session, principal, claim)
         raise ProcessingFailedError(
             "processing_failed", "The document could not be processed. Retry it later."
         ) from error
-    return await complete_processing(session, principal, claim, document)
+    return await complete_processing(
+        session, principal, claim, document, evidence_verification
+    )
+
+
+def _build_evidence_verification(
+    document: ProcessedDocumentV1, page_texts: list[str]
+) -> dict[str, dict[str, str]]:
+    """Mark excerpts verified only when pypdf finds them on their stated page.
+
+    Args:
+        document: Schema-validated evidence returned by document processing.
+        page_texts: Native text extracted from the original PDF, page by page.
+
+    Returns:
+        Page and evidence verification status plus a safe reason for each miss.
+    """
+    native_text = {
+        page_number: page_texts[page_number - 1]
+        for page_number in range(1, document.page_count + 1)
+    }
+    pages: dict[str, str] = {}
+    items: dict[str, str] = {}
+    reasons: dict[str, str] = {}
+    for page in document.pages:
+        page_text = native_text[page.page_number]
+        page_key = str(page.page_number)
+        if not page_text.strip():
+            pages[page_key] = "unverified"
+            reasons[page_key] = "no_selectable_text"
+        elif excerpt_matches_page_text(page.normalized_text, page_text):
+            pages[page_key] = "verified_text"
+        else:
+            pages[page_key] = "unverified"
+            reasons[page_key] = "page_text_not_found"
+
+    for evidence in document.evidence_items + document.requirements:
+        page_text = native_text[evidence.page_number]
+        if not page_text.strip():
+            items[evidence.id] = "unverified"
+            reasons[evidence.id] = "no_selectable_text"
+        elif excerpt_matches_page_text(evidence.excerpt, page_text):
+            items[evidence.id] = "verified_text"
+        else:
+            items[evidence.id] = "unverified"
+            reasons[evidence.id] = "excerpt_not_found"
+
+    if not document.evidence_items and not document.requirements:
+        for page in document.pages:
+            page_id = f"page-{page.page_number}"
+            items[page_id] = pages[str(page.page_number)]
+            if str(page.page_number) in reasons:
+                reasons[page_id] = reasons[str(page.page_number)]
+    return {"pages": pages, "items": items, "reasons": reasons}
 
 
 async def create_preview(
@@ -699,17 +763,17 @@ async def delete_source(
     session: AsyncSession,
     principal: Principal,
     storage: DocumentStorage,
-    version_id: UUID,
+    source_id: UUID,
 ) -> None:
-    """Tombstone an owned source and retain versions that need cleanup retries."""
+    """Tombstone an owned logical source and retain versions for cleanup retries."""
     async with session.begin():
-        _selected_version, source = await get_source_for_owner(
-            session, version_id, principal, include_deleted=True
-        )
         locked_source = await session.scalar(
             select(Source)
             .join(Workspace, Source.workspace_id == Workspace.id)
-            .where(Source.id == source.id, Workspace.owner_user_id == principal.user_id)
+            .where(
+                Source.id == source_id,
+                Workspace.owner_user_id == principal.user_id,
+            )
             .with_for_update(of=Source)
         )
         if locked_source is None:
@@ -752,3 +816,68 @@ async def delete_source(
             "The source was hidden, but one or more stored files "
             "could not be deleted yet."
         )
+
+
+async def delete_failed_source_version(
+    session: AsyncSession,
+    principal: Principal,
+    storage: DocumentStorage,
+    version_id: UUID,
+) -> None:
+    """Remove one failed inactive resume version without deleting its source."""
+    async with session.begin():
+        row = await session.execute(
+            select(DocumentVersion, Source)
+            .join(Source, DocumentVersion.source_id == Source.id)
+            .join(Workspace, Source.workspace_id == Workspace.id)
+            .where(
+                DocumentVersion.id == version_id,
+                Workspace.owner_user_id == principal.user_id,
+            )
+            .with_for_update(of=(DocumentVersion, Source))
+        )
+        version, source = row.one_or_none() or (None, None)
+        if version is None or source is None:
+            raise SourceNotFoundError()
+        if (
+            source.kind != "resume"
+            or source.deleted_at is not None
+            or version.is_active
+            or version.status not in {"failed", "deletion_pending"}
+        ):
+            raise SourceConflictError(
+                "version_not_removable",
+                "Only a failed inactive resume version can be removed separately.",
+            )
+        referenced = await session.scalar(
+            select(TurnSource.id)
+            .where(TurnSource.document_version_id == version.id)
+            .limit(1)
+        )
+        if referenced is not None:
+            raise SourceConflictError(
+                "version_in_use",
+                "A version referenced by conversation history cannot be removed.",
+            )
+        object_key = version.object_key
+        version.status = "deletion_pending"
+        version.processed_document = None
+        version.error_code = None
+        version.processing_attempt_id = None
+        version.processing_started_at = None
+
+    try:
+        await storage.delete(object_key)
+    except StorageError as error:
+        raise SourceDeletionPendingError(
+            "The failed version is hidden, but its stored file still needs cleanup."
+        ) from error
+
+    async with session.begin():
+        current = await session.scalar(
+            select(DocumentVersion)
+            .where(DocumentVersion.id == version_id)
+            .with_for_update()
+        )
+        if current is not None and current.status == "deletion_pending":
+            await session.delete(current)

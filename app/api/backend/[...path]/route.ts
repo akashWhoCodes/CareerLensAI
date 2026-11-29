@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const MAX_BODY_BYTES = 10 * 1024 * 1024 + 64 * 1024;
 const ALLOWED_PREFIXES = ["api/v1/sources", "api/v1/conversations", "api/v1/workspace"];
 const METHODS = new Set(["GET", "POST", "DELETE"]);
@@ -76,6 +78,10 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   const { path } = await context.params;
   const resourcePath = path.join("/");
   const route = safeRoute(path);
+  const suppliedRequestId = request.headers.get("x-request-id") ?? "";
+  const requestId = /^[A-Fa-f0-9-]{1,64}$/.test(suppliedRequestId)
+    ? suppliedRequestId
+    : randomUUID();
   if (
     !METHODS.has(request.method) ||
     path.some((part) => !/^[A-Za-z0-9._-]+$/.test(part) || part === "." || part === "..") ||
@@ -91,7 +97,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   const backendUrl = configuredUrl ?? (process.env.NODE_ENV === "development" ? "http://127.0.0.1:8000" : "");
   const configSource = configuredUrl === undefined ? "development_default" : "CAREERLENS_API_URL";
   if (!backendUrl) {
-    logProxy({ event: "failure", method: request.method, route, configSource, errorCategory: "upstream_not_configured" });
+    logProxy({ event: "failure", requestId, method: request.method, route, configSource, errorCategory: "upstream_not_configured" });
     return Response.json(
       { error: { code: "backend_unavailable", message: "The service is not configured." } },
       { status: 503, headers: { "Cache-Control": "no-store" } },
@@ -105,13 +111,13 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       : await readBoundedBody(request);
   } catch (error) {
     if (error instanceof RangeError) {
-      logProxy({ event: "failure", method: request.method, route, configSource, errorCategory: "request_body_too_large" });
+      logProxy({ event: "failure", requestId, method: request.method, route, configSource, errorCategory: "request_body_too_large" });
       return Response.json(
         { error: { code: "request_too_large", message: "The request exceeds the allowed size." } },
         { status: 413, headers: { "Cache-Control": "no-store" } },
       );
     }
-    logProxy({ event: "failure", method: request.method, route, configSource, errorCategory: "request_body_read_failed" });
+    logProxy({ event: "failure", requestId, method: request.method, route, configSource, errorCategory: "request_body_read_failed" });
     return Response.json(
       { error: { code: "backend_unavailable", message: "The service could not be reached." } },
       { status: 503, headers: { "Cache-Control": "no-store" } },
@@ -123,12 +129,13 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
+  headers.set("x-request-id", requestId);
 
   let target: URL;
   try {
     target = new URL(resourcePath + new URL(request.url).search, `${backendUrl.replace(/\/$/, "")}/`);
   } catch {
-    logProxy({ event: "failure", method: request.method, route, configSource, errorCategory: "invalid_upstream_url" });
+    logProxy({ event: "failure", requestId, method: request.method, route, configSource, errorCategory: "invalid_upstream_url" });
     return Response.json(
       { error: { code: "backend_unavailable", message: "The service could not be reached. Try again." } },
       { status: 503, headers: { "Cache-Control": "no-store" } },
@@ -136,7 +143,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
   }
 
   const upstreamUrl = safeUpstreamUrl(target, resourcePath, route);
-  logProxy({ event: "request", method: request.method, route, configSource, upstreamUrl });
+  logProxy({ event: "request", requestId, method: request.method, route, configSource, upstreamUrl });
   try {
     const upstream = await fetch(target, {
       method: request.method,
@@ -146,8 +153,9 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       redirect: "manual",
       signal: AbortSignal.timeout(125_000),
     });
-    logProxy({ event: "response", method: request.method, route, upstreamUrl, status: upstream.status });
+    logProxy({ event: "response", requestId, method: request.method, route, upstreamUrl, status: upstream.status });
     const responseHeaders = new Headers({ "Cache-Control": "no-store" });
+    responseHeaders.set("X-Request-ID", requestId);
     const contentType = upstream.headers.get("content-type");
     if (contentType) responseHeaders.set("content-type", contentType);
     return new Response(upstream.body, {
@@ -155,7 +163,7 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
       headers: responseHeaders,
     });
   } catch (error) {
-    logProxy({ event: "failure", method: request.method, route, upstreamUrl, errorCategory: upstreamErrorCategory(error) });
+    logProxy({ event: "failure", requestId, method: request.method, route, upstreamUrl, errorCategory: upstreamErrorCategory(error) });
     return Response.json(
       { error: { code: "backend_unavailable", message: "The service could not be reached. Try again." } },
       { status: 503, headers: { "Cache-Control": "no-store" } },

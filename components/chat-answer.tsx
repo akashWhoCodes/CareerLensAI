@@ -14,15 +14,27 @@ function CitationLinks({
 }: { citations: Citation[] } & Pick<AnswerProps, "sources" | "onPreview">) {
   return (
     <ul className="citation-list" aria-label="Citations">
-      {citations.map(({ sourceId, page }) => {
+      {citations.map(({ sourceId, page, verificationStatus, verificationReason }) => {
         const source = sources.get(sourceId);
         const text = `${source?.name ?? "Source"}, page ${page}`;
+        const verificationText = verificationStatus === undefined
+          ? null
+          : verificationStatus === "verified_text"
+          ? "Excerpt found in selectable page text; claim relevance is not checked."
+          : verificationReason === "no_selectable_text"
+            ? "Page has no selectable text; excerpt could not be verified."
+            : verificationReason === "page_text_not_found"
+              ? "Page text could not be extracted; excerpt could not be verified."
+              : verificationReason === "excerpt_not_found"
+                ? "Excerpt was not found in extracted page text."
+                : "Excerpt verification is unavailable.";
         return (
           <li key={`${sourceId}-${page}`}>
             {source?.status === "ready" ? (
               <button type="button" className="citation" aria-label={`${source.name}, version ${source.version}, page ${page}`}
                 onClick={(event) => onPreview(sourceId, event.currentTarget, page)}><FileText size={13} />{text}</button>
             ) : <span className="citation citation-unavailable">{text}, unavailable</span>}
+            {verificationText && <span className="citation-verification">{verificationText}</span>}
           </li>
         );
       })}
@@ -45,6 +57,9 @@ export function ChatAnswer({ answer, sources, onPreview, simulated = true }: Ans
     <article className="chat-answer" aria-label={simulated ? "Assistant answer, simulated" : "Assistant answer"}>
       <div className="answer-content">
         <h2>{answer.heading}</h2>
+        {answer.kind === "text" && answer.groundingBasis === "general_guidance" && (
+          <p className="answer-grounding-note">General guidance, not based on selected documents.</p>
+        )}
         {fitSource && <p className="answer-version">Job description, version {fitSource.version}</p>}
         <p className="answer-intro">{answer.intro}</p>
         {answer.kind === "fit" && (

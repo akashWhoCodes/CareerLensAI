@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 from dataclasses import dataclass
 from io import BytesIO
 
@@ -79,3 +80,56 @@ def inspect_pdf(
             "too_many_pages", "The PDF exceeds the configured page limit."
         )
     return PdfInspection(page_count, hashlib.sha256(data).hexdigest(), len(data))
+
+
+def extract_pdf_page_texts(data: bytes) -> list[str]:
+    """Return pypdf's selectable text for each page, using empty text if unavailable.
+
+    Args:
+        data: A previously size- and page-bounded PDF upload.
+
+    Returns:
+        One extracted text string per PDF page. Empty strings mark pages whose
+        text could not be independently extracted, including image-only pages.
+
+    Raises:
+        PdfValidationError: If the PDF cannot be reopened for text extraction.
+    """
+    try:
+        reader = PdfReader(BytesIO(data), strict=True)
+        if reader.is_encrypted:
+            raise PdfValidationError(
+                "encrypted_pdf", "Password-protected PDFs are not supported."
+            )
+        page_texts = []
+        for page in reader.pages:
+            try:
+                page_texts.append(page.extract_text() or "")
+            except (PdfReadError, ValueError, KeyError, UnicodeError):
+                page_texts.append("")
+        return page_texts
+    except PdfValidationError:
+        raise
+    except (PdfReadError, ValueError, OSError, KeyError) as error:
+        raise PdfValidationError(
+            "invalid_pdf", "The uploaded PDF could not be read."
+        ) from error
+
+
+def excerpt_matches_page_text(excerpt: str, page_text: str) -> bool:
+    """Match a quoted excerpt after Unicode and whitespace normalization.
+
+    Args:
+        excerpt: Model-returned text asserted to be quoted from a page.
+        page_text: Selectable text extracted from that PDF page by pypdf.
+
+    Returns:
+        Whether the non-empty excerpt occurs in the normalized page text.
+    """
+    normalized_excerpt = " ".join(
+        unicodedata.normalize("NFKC", excerpt).split()
+    ).casefold()
+    normalized_page_text = " ".join(
+        unicodedata.normalize("NFKC", page_text).split()
+    ).casefold()
+    return bool(normalized_excerpt and normalized_excerpt in normalized_page_text)

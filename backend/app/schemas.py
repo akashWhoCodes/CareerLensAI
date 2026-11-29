@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+MAX_SELECTED_JOB_DESCRIPTIONS = 40
+
 
 class PageEvidence(BaseModel):
     """Normalized page text returned by document processing."""
@@ -131,7 +133,8 @@ class SendTurnApiRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1500)
     resume_source_version_id: UUID = Field(alias="resumeSourceVersionId")
     job_description_source_version_ids: list[UUID] = Field(
-        alias="jobDescriptionSourceVersionIds"
+        alias="jobDescriptionSourceVersionIds",
+        max_length=MAX_SELECTED_JOB_DESCRIPTIONS,
     )
 
     @field_validator("question")
@@ -170,9 +173,12 @@ class ConversationalAnswerDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["fit", "comparison", "text"]
+    grounding_basis: Literal["document_evidence", "general_guidance"]
     heading: str = Field(min_length=1, max_length=120)
     intro: str = Field(min_length=1, max_length=2000)
-    assessments: list[RoleAssessmentDraft] = Field(max_length=40)
+    assessments: list[RoleAssessmentDraft] = Field(
+        max_length=MAX_SELECTED_JOB_DESCRIPTIONS
+    )
     steps: list[str] = Field(max_length=12)
     evidence_ids: list[str] = Field(max_length=12)
 

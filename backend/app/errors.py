@@ -33,6 +33,16 @@ class InvalidAccessTokenError(ApplicationError):
         super().__init__("The access token is invalid or expired.")
 
 
+class IdentityProviderUnavailableError(ApplicationError):
+    """Raised when the identity provider's JWKS endpoint cannot be used."""
+
+    code = "identity_provider_unavailable"
+
+    def __init__(self) -> None:
+        """Create a retryable response without exposing provider details."""
+        super().__init__("Authentication is temporarily unavailable. Please retry.")
+
+
 class SourceNotFoundError(ApplicationError):
     """Raised when a source is missing or belongs to another user."""
 
