@@ -1,0 +1,60 @@
+name: Backend quality
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Check lockfile
+        run: uv lock --check
+
+      - name: Install locked dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Lint
+        run: uv run --locked ruff check .
+
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+
+      - name: Type check
+        run: uv run --locked pyright
+
+      - name: Run tests
+        run: uv run --locked python -m pytest
+
+      - name: Check SQLite migration consistency
+        env:
+          MIGRATION_DATABASE_URL: sqlite+aiosqlite:///./.ci-migration-check.db
+        run: |
+          trap 'rm -f .ci-migration-check.db' EXIT
+          uv run --locked alembic upgrade head
+          uv run --locked alembic check
+
+      - name: Render PostgreSQL migrations offline
+        env:
+          MIGRATION_DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/careerlens
+        run: |
+          uv run --locked alembic upgrade head --sql > "$RUNNER_TEMP/backend-migrations.sql"
+          grep -q 'CREATE TABLE workspaces' "$RUNNER_TEMP/backend-migrations.sql"

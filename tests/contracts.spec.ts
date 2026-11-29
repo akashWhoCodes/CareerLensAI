@@ -1,5 +1,63 @@
 import { expect, test } from "@playwright/test";
+import { LiveWorkspace } from "@/lib/live/workspace";
 import { MockWorkspace } from "@/lib/mock/workspace";
+
+test("live workspace uses the ready replacement resume for new turns", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalResume = {
+    id: "original-resume",
+    kind: "resume",
+    name: "Resume.pdf",
+    version: 1,
+    status: "ready",
+    page_count: 1,
+    listed: true,
+  };
+  const replacementResume = {
+    id: "replacement-resume",
+    kind: "resume",
+    name: "Replacement.pdf",
+    version: 2,
+    status: "ready",
+    page_count: 1,
+    listed: true,
+  };
+  globalThis.fetch = async (input) => {
+    const path = String(input);
+    if (path.endsWith("/api/v1/workspace")) {
+      return Response.json({ sources: [originalResume], conversations: [] });
+    }
+    if (path.endsWith("/api/v1/sources")) {
+      return Response.json({ ...replacementResume, status: "uploading" });
+    }
+    if (path.endsWith("/api/v1/sources/replacement-resume/process")) {
+      return Response.json(replacementResume);
+    }
+    return new Response(null, { status: 404 });
+  };
+
+  const workspace = new LiveWorkspace(async () => "synthetic-access-token");
+  try {
+    await workspace.initialize();
+    const added = await workspace.addFile({
+      kind: "resume",
+      file: new File(["synthetic PDF"], "Replacement.pdf", { type: "application/pdf" }),
+      replaceActiveResume: true,
+    });
+    expect(added.value?.id).toBe("replacement-resume");
+
+    const processed = await workspace.processSource("replacement-resume");
+    expect(processed.value?.status).toBe("ready");
+    expect(
+      workspace.listSources()
+        .filter(({ kind, listed }) => kind === "resume" && listed)
+        .map(({ id }) => id),
+    ).toEqual(["replacement-resume"]);
+  } finally {
+    workspace.dispose();
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("each turn snapshots its selected sources and requires the active ready resume", async () => {
   const mock = new MockWorkspace();
@@ -12,30 +70,34 @@ test("each turn snapshots its selected sources and requires the active ready res
 
     const chat = mock.createConversation();
     const missingResume = await mock.sendTurn(chat.id, {
+      clientTurnId: crypto.randomUUID(),
       question: "What experience should I highlight?",
       resumeSourceVersionId: "missing-resume",
       jobDescriptionSourceVersionIds: [],
-    }, false);
+    }, { simulateFailure: false });
     expect(missingResume).toHaveProperty("error");
 
     const resumeOnly = await mock.sendTurn(chat.id, {
+      clientTurnId: crypto.randomUUID(),
       question: "What experience should I highlight?",
       resumeSourceVersionId: resume!.id,
       jobDescriptionSourceVersionIds: [],
-    }, false);
+    }, { simulateFailure: false });
     expect(resumeOnly.value?.turns[0]?.sourceVersionIds).toEqual([resume!.id]);
 
     const frontendTurn = await mock.sendTurn(chat.id, {
+      clientTurnId: crypto.randomUUID(),
       question: "Assess my fit",
       resumeSourceVersionId: resume!.id,
       jobDescriptionSourceVersionIds: [jobs[0]!.id],
-    }, false);
+    }, { simulateFailure: false });
 
     const designTurn = await mock.sendTurn(chat.id, {
+      clientTurnId: crypto.randomUUID(),
       question: "Assess my fit",
       resumeSourceVersionId: resume!.id,
       jobDescriptionSourceVersionIds: [jobs[1]!.id],
-    }, false);
+    }, { simulateFailure: false });
 
     const turns = designTurn.value?.turns;
     expect(frontendTurn.value?.turns[1]?.sourceVersionIds).toEqual([resume!.id, jobs[0]!.id]);
@@ -56,10 +118,11 @@ test("each turn snapshots its selected sources and requires the active ready res
     expect(replacement.value).toBeDefined();
     await mock.processSource(replacement.value!.id);
     const afterReplacement = await mock.sendTurn(chat.id, {
+      clientTurnId: crypto.randomUUID(),
       question: "What should I emphasize next?",
       resumeSourceVersionId: replacement.value!.id,
       jobDescriptionSourceVersionIds: [jobs[1]!.id],
-    }, false);
+    }, { simulateFailure: false });
     expect(afterReplacement.value?.turns.map(({ sourceVersionIds }) => sourceVersionIds)).toEqual([
       [resume!.id],
       [resume!.id, jobs[0]!.id],
@@ -74,10 +137,11 @@ test("each turn snapshots its selected sources and requires the active ready res
 
     await mock.removeSource(replacement.value!.id);
     const missingActiveResume = await mock.sendTurn(chat.id, {
+      clientTurnId: crypto.randomUUID(),
       question: "Continue without an active resume",
       resumeSourceVersionId: replacement.value!.id,
       jobDescriptionSourceVersionIds: [],
-    }, false);
+    }, { simulateFailure: false });
     expect(missingActiveResume).toHaveProperty("error");
   } finally {
     mock.dispose();

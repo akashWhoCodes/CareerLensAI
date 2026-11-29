@@ -1,24 +1,32 @@
+"""ASGI middleware that caps upload bodies before multipart parsing."""
+
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from typing import Any
-
 from starlette.responses import JSONResponse
-
-ASGIReceive = Callable[[], Awaitable[dict[str, Any]]]
-ASGISend = Callable[[dict[str, Any]], Awaitable[None]]
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
-class RequestBodyTooLarge(Exception):
+class RequestBodyTooLargeError(Exception):
+    """Raised when a streamed upload crosses the configured body limit."""
+
     pass
 
 
 class UploadBodyLimitMiddleware:
-    def __init__(self, app: Any, *, max_bytes: int):
+    """Limit source upload bodies while leaving non-upload requests untouched."""
+
+    def __init__(self, app: ASGIApp, *, max_bytes: int) -> None:
+        """Wrap an ASGI app with an upload limit.
+
+        Args:
+            app: Downstream ASGI application.
+            max_bytes: Maximum multipart body size including form overhead.
+        """
         self.app = app
         self.max_bytes = max_bytes
 
-    async def __call__(self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Reject oversized source uploads before the endpoint parses multipart data."""
         path = scope.get("path", "")
         is_upload = scope.get("method") == "POST" and (
             path == "/api/v1/sources" or path.endswith("/retry-upload")
@@ -28,7 +36,11 @@ class UploadBodyLimitMiddleware:
             return
 
         content_length = next(
-            (value for key, value in scope.get("headers", []) if key.lower() == b"content-length"),
+            (
+                value
+                for key, value in scope.get("headers", [])
+                if key.lower() == b"content-length"
+            ),
             None,
         )
         if content_length is not None:
@@ -42,20 +54,20 @@ class UploadBodyLimitMiddleware:
 
         received = 0
 
-        async def receive_limited() -> dict[str, Any]:
+        async def receive_limited() -> Message:
+            """Count streamed request bytes and stop once the limit is exceeded."""
             nonlocal received
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.max_bytes:
-                    raise RequestBodyTooLarge
+                    raise RequestBodyTooLargeError
             return message
 
         await self.app(scope, receive_limited, send)
 
-    async def _send_too_large(
-        self, scope: dict[str, Any], receive: ASGIReceive, send: ASGISend
-    ) -> None:
+    async def _send_too_large(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send the stable 413 response for invalid or oversized content length."""
         response = JSONResponse(
             status_code=413,
             content={

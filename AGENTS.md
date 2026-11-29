@@ -23,6 +23,21 @@ If documents conflict, identify the conflict and seek a developer decision rathe
 - Use private storage, explicit ownership checks and bounded requests. Never make unrestricted inference available publicly.
 - Prefer tests for critical behaviour, edge cases and integration contracts. Mock external providers in routine tests; opt-in live tests only. Never claim a check passed without running it.
 
+## Backend engineering standards
+- Keep FastAPI API modules thin: route declarations, boundary validation, authentication dependencies, service calls, and HTTP response handling only. Do not put SQLAlchemy queries, transaction scopes, lifecycle rules, document workflows, or provider orchestration in API modules.
+- Put ownership checks, business rules, SQLAlchemy reads/writes, explicit transaction boundaries, and provider orchestration in the relevant `app/services/` module. Keep plain SQLAlchemy queries there; add focused data-access functions only when they are complex or reused. Do not add repository frameworks, ORM wrappers, Unit of Work abstractions, or another dependency-injection framework.
+- Keep ORM models, Pydantic schemas, auth, PDF validation, settings, storage, and processing in their existing meaningful boundaries. Do not split or merge modules only to satisfy a pattern or reduce a file count.
+- Create one async engine and `async_sessionmaker` per application process during FastAPI lifespan. Yield a separate `AsyncSession` per request or concurrent task; never keep a singleton session or share one across concurrent requests. Dispose the engine and close process-scoped clients at shutdown.
+- Use short explicit `AsyncSession.begin()` transactions. End the transaction before waiting on S3 or OpenAI. Preserve source/version row locks, owner filters, processing attempt IDs, latest-version checks, active-resume behavior, and retryable deletion tombstones.
+- Use SQLAlchemy 2.0 typed declarative models with explicit relationship loading (`lazy="raise"` or equivalent). Keep psycopg 3, Alembic, PostgreSQL portability, boto3 S3-compatible storage, and standard Supabase JWT/JWKS verification.
+- Keep FastAPI's database runtime asynchronous. Alembic migrations use SQLAlchemy's synchronous engine and psycopg 3; translate `sqlite+aiosqlite` migration URLs to `sqlite` for SQLite checks. On Windows, use the documented Uvicorn reload command so async psycopg gets a `SelectorEventLoop`.
+- Python targets 3.12. Use PEP 8 style, PEP 484/526 annotations, modern built-in collection types and unions, and Google-style PEP 257 docstrings. Handwritten backend modules, classes, functions, methods, and private helpers require concise, accurate documentation and complete parameter/return annotations.
+- Ruff is the backend source of lint and formatting standards, with an 88-character configured line length. Justify any new rule exception narrowly; tests may use `assert` and synthetic credentials. Do not suppress broad rule families to make CI green.
+- Pyright standard mode checks every handwritten module under `backend/app`. Resolve real diagnostics; do not add blanket `Any`, casts, or ignores only to silence the checker.
+- Routine tests use synthetic PDFs and fake Auth, Storage, and processing providers. Cover owner isolation, transaction/lifecycle behavior, concurrency, safe error translation, provider failures, and API contracts. Keep live provider tests opt-in.
+- Before completion, run from `backend/`: `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright`, `uv run python -m pytest`, `uv lock --check`, SQLite Alembic upgrade/check, and offline PostgreSQL migration SQL generation. Run `git diff --check` at the repository root. Distinguish SQLite/offline checks from actual PostgreSQL integration; never claim the latter without running against PostgreSQL.
+- The GitHub Actions backend workflow must use the locked dependency set and run the same credential-free lint, formatting, type, test, lock, and migration checks.
+
 ## Development workflow
 1. Inspect the repository and current milestone; identify relevant constraints.
 2. For substantial changes, propose a short plan and acceptance criteria. Obtain approval for new architecture, dependencies with material impact, or scope changes.
@@ -44,7 +59,7 @@ If documents conflict, identify the conflict and seek a developer decision rathe
 ## Current milestone
 Phase 0 design approval and the v0.0.2 mock frontend are complete. The v0.0.3 UI/accessibility refinements use one Sources sidebar/drawer and immutable per-turn source snapshots. The UI is interactive with synthetic content; mock mode makes no live OpenAI, Supabase or other backend calls.
 
-Next: prepare a separate plan for real API/document-ingestion integration. Do not implement backend integration until that plan is approved. Every future inference request must independently validate the active ready resume and selected ready job descriptions; store immutable source-version associations per submitted turn. Earlier assistant answers and findings are conversation history, not evidence from documents deselected for a later turn.
+The v0.0.4 source-ingestion implementation follows the approved backend plan. Complete the engineering-quality refactor and its checks before further functional work. Live PostgreSQL/provider validation and the browser integration gate remain pending. Every future inference request must independently validate the active ready resume and selected ready job descriptions; store immutable source-version associations per submitted turn. Earlier assistant answers and findings are conversation history, not evidence from documents deselected for a later turn.
 
 For source management, reuse the existing Sources rail on desktop and Sources drawer on mobile. Header/composer source controls open that same interface. Do not add a separate source popover or source-management dialog. Resume is always included and locked; ready job descriptions can change between turns. A turn's source-version snapshot and citations remain unchanged when current selection changes.
 

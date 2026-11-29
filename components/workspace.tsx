@@ -1,13 +1,14 @@
 "use client";
 
 import {
-  ArrowRight, ArrowUp, ChevronDown, CircleAlert, Files, LockKeyhole,
+  ArrowRight, ArrowUp, ChevronDown, CircleAlert, Files, LockKeyhole, LogOut,
   PanelLeftOpen, Plus, ScanLine, SquarePen,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { MAX_QUESTION_LENGTH, MockWorkspace } from "@/lib/mock/workspace";
-import type { Preview, SourceKind, SourceVersion } from "@/lib/mock/types";
+import type { Conversation, Preview, SourceKind, SourceVersion } from "@/lib/mock/types";
 import type { SendTurnRequest } from "@/lib/api-contracts";
+import type { WorkspaceAdapter } from "@/lib/workspace-adapter";
 import { SourcePanel } from "./source-panel";
 import { PreviewDialog, UploadDialog } from "./source-dialogs";
 import { ChatAnswer } from "./chat-answer";
@@ -16,10 +17,16 @@ import { DialogFrame } from "./ui/dialog";
 
 const prompts = ["Assess my fit", "Compare selected roles", "What interview examples should I prepare?"];
 
-export function Workspace() {
+interface WorkspaceProps {
+  adapter?: WorkspaceAdapter;
+  onSignOut?: () => void;
+}
+
+export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProps) {
   const [mock] = useState(() => new MockWorkspace());
-  const [active, setActive] = useState(() => mock.createConversation());
-  const [history, setHistory] = useState(() => mock.listConversations());
+  const [workspace] = useState(() => providedAdapter ?? mock);
+  const [active, setActive] = useState(() => workspace.createConversation());
+  const [history, setHistory] = useState<Conversation[]>([]);
   const [sources, setSources] = useState<SourceVersion[]>([]);
   const [selectedJobs, setSelectedJobs] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -31,8 +38,12 @@ export function Workspace() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [preview, setPreview] = useState<{ data: Preview; page?: number }>();
   const [announcement, setAnnouncement] = useState("");
+  const [sourceErrors, setSourceErrors] = useState<Record<string, string>>({});
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [workspaceLoaded, setWorkspaceLoaded] = useState(workspace.mode === "mock");
   const failNextSend = useRef(false);
   const failNextUpload = useRef(false);
+  const pendingTurns = useRef(new Map<string, { question: string; requestId: string }>());
   const drawerTrigger = useRef<HTMLElement | null>(null);
   const railTrigger = useRef<HTMLButtonElement>(null);
   const uploadTrigger = useRef<HTMLElement>(null);
@@ -64,12 +75,29 @@ export function Workspace() {
   const contextSummary = hasReadyResume
     ? `1 resume + ${jobDescriptionCount} ${jobDescriptionCount === 1 ? "job description" : "job descriptions"}`
     : `Resume required + ${jobDescriptionCount} ${jobDescriptionCount === 1 ? "job description" : "job descriptions"}`;
-  const canAsk = Boolean(hasReadyResume);
+  const canAsk = Boolean(hasReadyResume && workspaceLoaded);
   const selectedJobCount = selectedSourceValues.filter(({ kind }) => kind === "job").length;
   const canCompare = selectedSourceValues.some(({ kind }) => kind === "resume") && selectedJobCount >= 2;
   const canAssess = selectedSourceValues.some(({ kind }) => kind === "resume") && selectedJobCount >= 1;
 
-  useEffect(() => () => mock.dispose(), [mock]);
+  useEffect(() => {
+    let cancelled = false;
+    void workspace.initialize().then((snapshot) => {
+      if (cancelled) return;
+      setSources(snapshot.sources);
+      setHistory(snapshot.conversations);
+      setWorkspaceLoaded(true);
+    }).catch(() => {
+      if (!cancelled) {
+        setWorkspaceError("Could not load your workspace. Refresh and try again.");
+        setWorkspaceLoaded(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      workspace.dispose();
+    };
+  }, [workspace]);
   useEffect(() => {
     if (lastTurn.current) {
       lastTurn.current.scrollIntoView({ block: "start" });
@@ -79,16 +107,16 @@ export function Workspace() {
   }, [active.id, active.turns.length]);
 
   function syncSources() {
-    setSources(mock.listSources());
+    setSources(workspace.listSources());
   }
 
   function newChat() {
-    setActive(mock.createConversation());
+    setActive(workspace.createConversation());
     setDrawerOpen(false);
   }
 
-  function selectChat(id: string) {
-    const conversation = mock.readConversation(id);
+  async function selectChat(id: string) {
+    const conversation = await workspace.readConversation(id);
     if (conversation) setActive(conversation);
     setDrawerOpen(false);
   }
@@ -118,6 +146,7 @@ export function Workspace() {
   }
 
   async function loadSamples() {
+    if (workspace.mode !== "mock") return;
     const added = await mock.loadSamples();
     syncSources();
     const firstJob = added.find(({ kind }) => kind === "job");
@@ -126,10 +155,16 @@ export function Workspace() {
   }
 
   async function processSource(id: string, fail = false) {
-    const processing = mock.processSource(id, fail);
+    const processing = workspace.processSource(id, fail);
     syncSources();
-    await processing;
+    const { error: failure } = await processing;
     syncSources();
+    if (failure) {
+      setSourceErrors((previous) => ({ ...previous, [id]: failure }));
+      setAnnouncement(failure);
+    } else {
+      setSourceErrors((previous) => ({ ...previous, [id]: "" }));
+    }
   }
 
   function openUpload(event: MouseEvent<HTMLButtonElement>) {
@@ -138,7 +173,7 @@ export function Workspace() {
   }
 
   async function addFile(kind: SourceKind, file: File, replace: boolean) {
-    const { value, error: failure } = await mock.addFile({ kind, file, replaceActiveResume: replace });
+    const { value, error: failure } = await workspace.addFile({ kind, file, replaceActiveResume: replace });
     if (!value) return failure;
     if (kind === "job") setSelectedJobs((ids) => [...ids, value.id]);
     setUploadOpen(false);
@@ -148,20 +183,24 @@ export function Workspace() {
   }
 
   async function removeSource(id: string) {
-    await mock.removeSource(id);
+    const { error: failure } = await workspace.removeSource(id);
+    if (failure) {
+      setAnnouncement(failure);
+      return;
+    }
     setSelectedJobs((ids) => ids.filter((jobId) => jobId !== id));
     syncSources();
     setAnnouncement("Source removed.");
   }
 
   async function openPreview(id: string, trigger: HTMLElement, page?: number) {
-    const data = await mock.previewSource(id);
-    if (!data) {
-      setAnnouncement("This source is unavailable.");
+    const { value, error: failure } = await workspace.previewSource(id);
+    if (!value) {
+      setAnnouncement(failure);
       return;
     }
     previewTrigger.current = trigger;
-    setPreview({ data, page });
+    setPreview({ data: value, page });
   }
 
   function setDraft(id: string, text: string) {
@@ -175,23 +214,30 @@ export function Workspace() {
     setInFlight((ids) => [...ids, id]);
     setDraft(id, question);
     setErrors((previous) => ({ ...previous, [id]: "" }));
-    const fail = failNextSend.current;
+    const previous = pendingTurns.current.get(id);
+    const requestId = previous?.question === question ? previous.requestId : crypto.randomUUID();
+    pendingTurns.current.set(id, { question, requestId });
+    const fail = workspace.mode === "mock" && failNextSend.current;
     failNextSend.current = false;
     try {
       const request: SendTurnRequest = {
+        clientTurnId: requestId,
         question,
         resumeSourceVersionId: selectedResume.id,
         jobDescriptionSourceVersionIds: selectedJobSourceIds,
       };
-      const { value, error: failure } = await mock.sendTurn(id, request, fail);
+      const { value, error: failure } = await workspace.sendTurn(id, request, { simulateFailure: fail });
       if (value) {
         setActive((current) => current.id === id ? value : current);
-        setHistory(mock.listConversations());
+        setHistory(workspace.listConversations());
         setDraft(id, "");
-        setAnnouncement("Sample answer ready.");
+        pendingTurns.current.delete(id);
+        setAnnouncement(workspace.mode === "mock" ? "Sample answer ready." : "Answer ready.");
       } else {
         setErrors((previous) => ({ ...previous, [id]: failure }));
       }
+    } catch {
+      setErrors((previous) => ({ ...previous, [id]: "Could not send your question. Your draft is still here." }));
     } finally {
       pending.current.delete(id);
       setInFlight((ids) => ids.filter((pendingId) => pendingId !== id));
@@ -210,6 +256,7 @@ export function Workspace() {
     onPreview: openPreview,
     onRemove: removeSource,
     onRetry: processSource,
+    sourceErrors,
   };
 
   function renderSourcePills(className: string) {
@@ -230,7 +277,7 @@ export function Workspace() {
   }
 
   return (
-    <div className="workspace">
+    <div className="workspace" data-workspace-loaded={workspaceLoaded}>
       <header className="workspace-header">
         <div className="workspace-brand">
           <span className="brand-mark" aria-hidden="true"><ScanLine size={20} /></span>
@@ -243,7 +290,7 @@ export function Workspace() {
             <path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.08c-3.14.68-3.8-1.33-3.8-1.33-.5-1.3-1.22-1.65-1.22-1.65-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.58 1.2 3.2.92.1-.71.38-1.2.7-1.48-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.24 1.13-3.03-.11-.28-.49-1.43.11-2.99 0 0 .92-.3 3.08 1.16a10.7 10.7 0 0 1 5.6 0c2.13-1.46 3.06-1.16 3.06-1.16.61 1.56.23 2.71.12 2.99.7.79 1.12 1.8 1.12 3.03 0 4.32-2.63 5.27-5.14 5.55.4.35.75 1.03.75 2.08v3.09c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z" />
           </svg><span>Source code</span>
         </a>
-        <details className="mock-menu">
+        {workspace.mode === "mock" ? <details className="mock-menu">
           <summary><span className="mock-label">Mock<span className="mock-label-extra"> mode</span></span><ChevronDown size={14} /></summary>
           <div className="mock-menu-content">
             <p>Answers use synthetic sample documents. Uploaded PDFs stay in this browser session.</p>
@@ -264,7 +311,11 @@ export function Workspace() {
               menu?.querySelector("summary")?.focus();
             }}>Simulate next send failure</Button>
           </div>
-        </details>
+        </details> : (
+          <Button variant="ghost" className="ml-auto" onClick={onSignOut}>
+            <LogOut size={16} /> Sign out
+          </Button>
+        )}
       </header>
 
       <div className={`workspace-body ${railOpen ? "rail-open" : "rail-closed"}`}>
@@ -318,12 +369,18 @@ export function Workspace() {
           )}
 
           <div className="conversation-scroll" ref={scrollArea}>
+            {workspaceError && <p className="inline-error" role="alert">{workspaceError}</p>}
             {active.turns.length ? (
               <div className="reading-column chat-log" role="region" aria-label="Conversation messages">
                 {active.turns.map(({ question, answer }, index) => (
                   <div className="chat-turn" key={index} ref={index === active.turns.length - 1 ? lastTurn : undefined}>
                     <div className="user-turn"><div><span className="sr-only">You asked: </span>{question}</div></div>
-                    <ChatAnswer answer={answer} sources={allSources} onPreview={openPreview} />
+                    <ChatAnswer
+                      answer={answer}
+                      sources={allSources}
+                      onPreview={openPreview}
+                      simulated={workspace.mode === "mock"}
+                    />
                   </div>
                 ))}
                 {isSending && <p className="turn-loading" role="status">Preparing sample answer…</p>}
@@ -334,7 +391,7 @@ export function Workspace() {
                 <p className="welcome-description">Understand your fit for a role, identify gaps, and compare opportunities using your resume and job descriptions.</p>
                 {!availableSources.length && (
                   <div className="welcome-actions">
-                    <Button variant="primary" className="min-h-11" onClick={loadSamples}>Load sample documents <ArrowRight /></Button>
+                    {workspace.mode === "mock" && <Button variant="primary" className="min-h-11" onClick={loadSamples}>Load sample documents <ArrowRight /></Button>}
                     <Button className="min-h-11" onClick={openUpload}><Plus /> Upload a PDF</Button>
                   </div>
                 )}
@@ -401,7 +458,7 @@ export function Workspace() {
       <DialogFrame open={drawerOpen} onClose={() => setDrawerOpen(false)} title="Sources" layout="drawer" restoreTo={drawerTrigger}>
         <SourcePanel {...panel} />
       </DialogFrame>
-      {uploadOpen && <UploadDialog onClose={() => setUploadOpen(false)} restoreTo={uploadTrigger} hasResume={Boolean(resume)} onUpload={addFile} />}
+      {uploadOpen && <UploadDialog onClose={() => setUploadOpen(false)} restoreTo={uploadTrigger} hasResume={Boolean(resume)} persistent={workspace.mode === "live"} onUpload={addFile} />}
       {preview && <PreviewDialog preview={preview.data} initialPage={preview.page} onClose={() => setPreview(undefined)} restoreTo={previewTrigger} />}
     </div>
   );

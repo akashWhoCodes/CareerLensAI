@@ -47,6 +47,20 @@ button:not(:disabled):active { transform: translateY(1px); }
   display: flex; align-items: center; gap: 16px; padding-inline: 24px;
   border-bottom: 1px solid var(--color-divider); background: var(--color-surface);
 }
+.auth-shell { min-height: 100dvh; display: grid; grid-template-rows: 64px minmax(0, 1fr); }
+.auth-card {
+  align-self: center; justify-self: center; width: min(420px, calc(100% - 32px));
+  padding: 28px; border: 1px solid var(--color-divider); border-radius: 12px;
+  background: var(--color-surface); box-shadow: 0 12px 32px rgb(15 23 42 / 6%);
+}
+.auth-card h1 { margin: 0 0 8px; font-size: 22px; font-weight: 680; letter-spacing: -.025em; }
+.auth-card > p { margin: 0 0 20px; color: var(--color-secondary); font-size: 14px; line-height: 1.5; }
+.auth-form { display: grid; gap: 8px; }
+.auth-form input {
+  min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--color-divider);
+  border-radius: 8px; background: var(--color-surface); color: var(--color-ink); font-size: 15px;
+}
+.auth-loading { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); color: var(--color-secondary); }
 .workspace-brand { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 680; letter-spacing: -.035em; white-space: nowrap; }
 .brand-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--color-on-primary); background: var(--color-primary); }
 .brand-suffix { color: var(--color-secondary); }
@@ -104,6 +118,7 @@ button:not(:disabled):active { transform: translateY(1px); }
 .status-failed { color: var(--color-error-ink); background: var(--color-error-surface); }
 .source-row-actions .source-action { min-width: 34px; min-height: 34px; padding: 0; }
 .source-error { margin-top: 8px; color: var(--color-error-ink); font-size: 12px; }
+.finding-importance { margin-top: 4px; color: var(--color-secondary); font-size: 12px; text-transform: capitalize; }
 .chat-history { margin-top: auto; border-top: 1px solid var(--color-divider); padding: 16px; }
 .history-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
 .history-empty { margin: 8px 0 0; color: var(--color-secondary); font-size: 12px; line-height: 18px; }

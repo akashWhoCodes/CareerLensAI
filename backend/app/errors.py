@@ -1,0 +1,157 @@
+"""Safe application errors shared by service code and HTTP exception handlers."""
+
+
+class ApplicationError(Exception):
+    """Base class for failures that can be returned safely to an API caller."""
+
+    code = "application_error"
+
+    def __init__(self, message: str | None = None, *, code: str | None = None) -> None:
+        """Store a stable public code and message without provider details."""
+        super().__init__(message or "The request could not be completed.")
+        self.code = code or type(self).code
+        self.message = str(self)
+
+
+class AuthenticationRequiredError(ApplicationError):
+    """Raised when an API request has no bearer token."""
+
+    code = "authentication_required"
+
+    def __init__(self) -> None:
+        """Create the safe missing-token response."""
+        super().__init__("Sign in to manage documents.")
+
+
+class InvalidAccessTokenError(ApplicationError):
+    """Raised when a supplied bearer token is invalid or expired."""
+
+    code = "invalid_access_token"
+
+    def __init__(self) -> None:
+        """Create the safe invalid-token response."""
+        super().__init__("The access token is invalid or expired.")
+
+
+class SourceNotFoundError(ApplicationError):
+    """Raised when a source is missing or belongs to another user."""
+
+    code = "source_not_found"
+
+    def __init__(self) -> None:
+        """Create a response that does not disclose foreign source existence."""
+        super().__init__("The source was not found.")
+
+
+class UploadTooLargeError(ApplicationError):
+    """Raised when an uploaded PDF exceeds the configured byte limit."""
+
+    code = "file_too_large"
+
+    def __init__(
+        self, message: str = "The PDF exceeds the configured size limit."
+    ) -> None:
+        """Create the safe upload-size response."""
+        super().__init__(message)
+
+
+class InvalidPdfUploadError(ApplicationError):
+    """Raised when an uploaded file is not an accepted readable PDF."""
+
+    code = "invalid_pdf"
+
+    def __init__(self, code: str, message: str) -> None:
+        """Preserve the existing validation code and safe message."""
+        super().__init__(message, code=code)
+
+
+class SourceConflictError(ApplicationError):
+    """Raised when a source lifecycle operation conflicts with current state."""
+
+    code = "source_conflict"
+
+    def __init__(self, code: str, message: str) -> None:
+        """Preserve the specific conflict code and safe message."""
+        super().__init__(message, code=code)
+
+
+class StorageUnavailableError(ApplicationError):
+    """Raised when an object storage operation fails."""
+
+    code = "storage_unavailable"
+
+    def __init__(
+        self, message: str = "The document could not be stored. Retry the upload."
+    ) -> None:
+        """Create a provider-independent storage response."""
+        super().__init__(message)
+
+
+class ProcessingFailedError(ApplicationError):
+    """Raised when a source cannot be processed or a processing attempt is stale."""
+
+    code = "processing_failed"
+
+    def __init__(self, code: str, message: str) -> None:
+        """Preserve the stable processing code and safe message."""
+        super().__init__(message, code=code)
+
+
+class SourceDeletionPendingError(ApplicationError):
+    """Raised when source files need retryable object-storage cleanup."""
+
+    code = "deletion_pending"
+
+    def __init__(self, message: str) -> None:
+        """Create the safe tombstone cleanup response."""
+        super().__init__(message)
+
+
+class ConversationNotFoundError(ApplicationError):
+    """Raised when a conversation is missing or belongs to another account."""
+
+    code = "conversation_not_found"
+
+    def __init__(self) -> None:
+        """Avoid disclosing whether a foreign conversation exists."""
+        super().__init__("The conversation was not found.")
+
+
+class TurnConflictError(ApplicationError):
+    """Raised when turn sources or idempotency state are stale or conflicting."""
+
+    code = "turn_conflict"
+
+    def __init__(self, code: str, message: str) -> None:
+        """Preserve one stable caller-safe conflict code and message."""
+        super().__init__(message, code=code)
+
+
+class InferenceContextTooLargeError(ApplicationError):
+    """Raised when selected document evidence exceeds the configured prompt bound."""
+
+    code = "context_too_large"
+
+    def __init__(self) -> None:
+        """Create a clear bounded-context response without provider details."""
+        super().__init__("The selected documents exceed the configured context limit.")
+
+
+class InferenceUnavailableError(ApplicationError):
+    """Raised when inference fails without exposing a provider response."""
+
+    code = "inference_unavailable"
+
+    def __init__(self) -> None:
+        """Create a safe retryable provider error."""
+        super().__init__("The answer could not be generated. Please retry.")
+
+
+class UnverifiableAnswerError(ApplicationError):
+    """Raised when generated claims cite evidence outside the current turn."""
+
+    code = "unverifiable_answer"
+
+    def __init__(self) -> None:
+        """Avoid returning any answer whose citation references failed validation."""
+        super().__init__("The answer could not be verified. Please retry.")

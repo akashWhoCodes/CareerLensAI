@@ -1,3 +1,5 @@
+"""Deterministic JWT verification tests using a synthetic signed key."""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -13,12 +15,14 @@ from app.settings import Settings
 
 
 @pytest.fixture
-def signing_key():
+def signing_key() -> tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey]:
+    """Create a temporary P-256 key pair for local token verification."""
     private_key = ec.generate_private_key(ec.SECP256R1())
     return private_key, private_key.public_key()
 
 
 def settings() -> Settings:
+    """Return isolated configuration pointing at synthetic test services."""
     return Settings(
         database_url="sqlite+aiosqlite:///./test.db",
         auth_issuer_url="https://auth.example.test/auth/v1",
@@ -33,7 +37,13 @@ def settings() -> Settings:
     )
 
 
-def token(private_key, *, audience="authenticated", issuer=None) -> str:
+def token(
+    private_key: ec.EllipticCurvePrivateKey,
+    *,
+    audience: str = "authenticated",
+    issuer: str | None = None,
+) -> str:
+    """Sign a short-lived synthetic access token for a chosen audience."""
     now = datetime.now(UTC)
     return jwt.encode(
         {
@@ -51,8 +61,10 @@ def token(private_key, *, audience="authenticated", issuer=None) -> str:
 
 @pytest.mark.asyncio
 async def test_jwt_authenticator_validates_jwks_signature_and_expected_claims(
-    signing_key, monkeypatch
-):
+    signing_key: tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accept a valid signature and the configured issuer/audience claims."""
     private_key, public_key = signing_key
     authenticator = JwtAuthenticator(settings())
     monkeypatch.setattr(
@@ -67,7 +79,11 @@ async def test_jwt_authenticator_validates_jwks_signature_and_expected_claims(
 
 
 @pytest.mark.asyncio
-async def test_jwt_authenticator_rejects_wrong_audience(signing_key, monkeypatch):
+async def test_jwt_authenticator_rejects_wrong_audience(
+    signing_key: tuple[ec.EllipticCurvePrivateKey, ec.EllipticCurvePublicKey],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject an otherwise valid token issued for a different audience."""
     private_key, public_key = signing_key
     authenticator = JwtAuthenticator(settings())
     monkeypatch.setattr(

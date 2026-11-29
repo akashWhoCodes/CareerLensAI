@@ -15,12 +15,13 @@ interface SourcePanelProps {
   onPreview: (id: string, trigger: HTMLElement) => void;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
+  sourceErrors?: Readonly<Record<string, string>>;
   onCollapse?: () => void;
 }
 
 export function SourcePanel({
   sources, history, activeId, selectedIds, onAdd, onNew, onOpenChat, onToggle,
-  onPreview, onRemove, onRetry, onCollapse,
+  onPreview, onRemove, onRetry, sourceErrors = {}, onCollapse,
 }: SourcePanelProps) {
   const resume = sources.filter(({ kind }) => kind === "resume");
   const jobs = sources.filter(({ kind }) => kind === "job");
@@ -52,7 +53,11 @@ export function SourcePanel({
             </p>
           </div>
         </div>
-        {source.status === "failed" && <p className="source-error" role="status">Processing failed. Retry or remove this file.</p>}
+        {source.status === "failed" && (
+          <p className="source-error" role="status">
+            {sourceErrors[source.id] || "Processing failed. Retry or remove this file."}
+          </p>
+        )}
         <div className="source-row-actions">
           <span className={`source-status status-${source.status}`} role="status">
             {ready ? "Ready" : source.status === "processing" ? "Processing" : "Failed"}

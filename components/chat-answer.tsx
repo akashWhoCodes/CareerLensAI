@@ -6,6 +6,7 @@ interface AnswerProps {
   answer: Answer;
   sources: ReadonlyMap<string, SourceVersion>;
   onPreview: PreviewSource;
+  simulated?: boolean;
 }
 
 function CitationLinks({
@@ -36,12 +37,12 @@ const findingStyles = {
   "Not evidenced": "finding-missing",
 };
 
-export function ChatAnswer({ answer, sources, onPreview }: AnswerProps) {
+export function ChatAnswer({ answer, sources, onPreview, simulated = true }: AnswerProps) {
   const cite = (citations: Citation[]) => <CitationLinks citations={citations} sources={sources} onPreview={onPreview} />;
   const fitSource = answer.kind === "fit" ? sources.get(answer.assessment.jobVersionId) : undefined;
 
   return (
-    <article className="chat-answer" aria-label="Assistant answer, simulated">
+    <article className="chat-answer" aria-label={simulated ? "Assistant answer, simulated" : "Assistant answer"}>
       <div className="answer-content">
         <h2>{answer.heading}</h2>
         {fitSource && <p className="answer-version">Job description, version {fitSource.version}</p>}
@@ -54,6 +55,7 @@ export function ChatAnswer({ answer, sources, onPreview }: AnswerProps) {
                   <span className={`finding-status ${findingStyles[finding.status]}`}>{finding.status}</span>
                   <h3>{finding.criterion}</h3>
                 </div>
+                {finding.importance && <p className="finding-importance">{finding.importance} requirement</p>}
                 <p>{finding.explanation}</p>
                 {cite(finding.citations)}
               </li>
@@ -77,6 +79,7 @@ export function ChatAnswer({ answer, sources, onPreview }: AnswerProps) {
                           {findings.filter((finding) => finding.status === status).map((finding) => (
                             <div key={finding.criterion} className="comparison-finding">
                               <strong>{finding.criterion}</strong>
+                            {finding.importance && <span className="finding-importance">{finding.importance} requirement</span>}
                               <p>{finding.explanation}</p>
                               {cite(finding.citations)}
                             </div>

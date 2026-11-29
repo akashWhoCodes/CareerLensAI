@@ -1,0 +1,60 @@
+export type SourceKind = "resume" | "job";
+export type SourceStatus = "processing" | "ready" | "failed" | "removed";
+
+export interface SourceVersion {
+  readonly id: string;
+  readonly name: string;
+  readonly version: number;
+  readonly kind: SourceKind;
+  readonly detail: string;
+  readonly fixture?: string;
+  readonly status: SourceStatus;
+  readonly listed: boolean;
+}
+
+export interface Preview {
+  source: SourceVersion;
+  url: string;
+  pages?: readonly (readonly string[])[];
+}
+
+export interface Citation {
+  sourceId: string;
+  page: number;
+}
+
+export interface Finding {
+  criterion: string;
+  status: "Matched" | "Partial" | "Not evidenced";
+  explanation: string;
+  importance?: "mandatory" | "preferred" | "unspecified" | null;
+  citations: Citation[];
+}
+
+export interface RoleAssessment {
+  jobVersionId: string;
+  findings: Finding[];
+}
+
+export type Answer =
+  | { kind: "fit"; heading: string; intro: string; assessment: RoleAssessment }
+  | { kind: "comparison"; heading: string; intro: string; assessments: RoleAssessment[] }
+  | { kind: "text"; heading: string; intro: string; steps?: string[]; citations?: Citation[] };
+
+export interface Turn {
+  question: string;
+  answer: Answer;
+  /** Immutable document-version IDs used to produce this answer. */
+  readonly sourceVersionIds: readonly string[];
+}
+
+export interface Conversation {
+  readonly id: string;
+  readonly title: string;
+  readonly turns: readonly Turn[];
+}
+
+export interface WorkspaceSnapshot {
+  sources: SourceVersion[];
+  conversations: Conversation[];
+}
