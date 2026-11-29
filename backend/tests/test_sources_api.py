@@ -672,6 +672,41 @@ def test_removing_failed_resume_version_preserves_active_resume_and_history(
     assert history["turns"][0]["sourceVersionIds"] == [str(active["id"])]
 
 
+def test_failed_resume_cleanup_remains_retryable_after_storage_failure(
+    live_client: LiveClient,
+) -> None:
+    """Keep a failed replacement tombstone visible for cleanup after reload."""
+    client, storage, processor = live_client
+    active = upload_ready_source(client, kind="resume")
+    existing_keys = set(storage.objects)
+    replacement = upload(client, kind="resume", replace=True).json()
+    failed_key = (set(storage.objects) - existing_keys).pop()
+    processor.fail_next = True
+    failed = client.post(f"/api/v1/sources/{replacement['id']}/process", headers=auth())
+    assert failed.status_code == 502
+
+    storage.fail_delete_count = 1
+    first_cleanup = client.delete(
+        f"/api/v1/sources/versions/{replacement['id']}", headers=auth()
+    )
+
+    assert first_cleanup.status_code == 503
+    sources = client.get("/api/v1/sources", headers=auth()).json()
+    by_id = {source["id"]: source for source in sources}
+    assert by_id[str(active["id"])]["status"] == "ready"
+    assert by_id[str(active["id"])]["listed"] is True
+    assert by_id[replacement["id"]]["status"] == "deletion_pending"
+    assert by_id[replacement["id"]]["listed"] is False
+    assert failed_key in storage.objects
+
+    retry = client.delete(
+        f"/api/v1/sources/versions/{replacement['id']}", headers=auth()
+    )
+
+    assert retry.status_code == 204
+    assert failed_key not in storage.objects
+
+
 def test_invalid_processor_page_count_is_not_marked_ready(
     live_client: LiveClient,
 ) -> None:
