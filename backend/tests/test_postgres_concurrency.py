@@ -17,7 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth import Principal
 from app.database import create_engine, create_session_factory
-from app.errors import SourceConflictError, TurnConflictError
+from app.errors import (
+    SourceConflictError,
+    SourceDeletionPendingError,
+    TurnConflictError,
+)
 from app.models import (
     Conversation,
     DocumentVersion,
@@ -30,6 +34,7 @@ from app.schemas import ConversationResponse, SendTurnApiRequest, SourceVersionR
 from app.services import sources as source_service
 from app.services.conversations import _claim_turn, create_conversation
 from app.services.sources import claim_processing, retry_source_upload
+from app.services.storage import StorageError
 from app.settings import Settings
 
 pytestmark = pytest.mark.skipif(
@@ -391,6 +396,88 @@ async def test_postgres_stale_upload_attempt_cannot_finalize_newer_retry() -> No
             await asyncio.gather(first, return_exceptions=True)
         else:
             await asyncio.gather(first, second, return_exceptions=True)
+        await _delete_owner(session_factory, owner_id)
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_late_upload_cleanup_failure_keeps_deletion_pending() -> None:
+    """Keep a tombstone if a late upload recreates an object during deletion."""
+    engine = create_engine(Settings())
+    session_factory = create_session_factory(engine)
+    owner_id = uuid4()
+    attempt_id = uuid4()
+    version_id, _conversation_id = await _seed_resume_workspace(
+        session_factory, owner_id
+    )
+    async with session_factory() as session, session.begin():
+        version = await session.get(DocumentVersion, version_id)
+        assert version is not None
+        version.status = "uploading"
+        version.upload_attempt_id = attempt_id
+        source_id = version.source_id
+        object_key = version.object_key
+
+    class Storage:
+        """Gate the source delete and fail the late upload cleanup."""
+
+        def __init__(self) -> None:
+            self.delete_started = asyncio.Event()
+            self.allow_delete_to_finish = asyncio.Event()
+            self.delete_calls = 0
+            self.object_exists = True
+
+        async def delete(self, key: str) -> None:
+            assert key == object_key
+            self.delete_calls += 1
+            if self.delete_calls == 1:
+                self.object_exists = False
+                self.delete_started.set()
+                await self.allow_delete_to_finish.wait()
+                return
+            raise StorageError("synthetic late cleanup failure")
+
+    storage = Storage()
+
+    async def delete_source() -> None:
+        async with session_factory() as session:
+            await source_service.delete_source(
+                session, Principal(owner_id), storage, source_id
+            )
+
+    deletion_task: asyncio.Task[None] | None = None
+    try:
+        deletion_task = asyncio.create_task(delete_source())
+        await asyncio.wait_for(storage.delete_started.wait(), timeout=5)
+        storage.object_exists = True
+        async with session_factory() as session:
+            response, cleanup_key = await source_service.finish_upload_attempt(
+                session,
+                version_id,
+                owner_id,
+                object_key,
+                attempt_id,
+                uploaded=True,
+            )
+        assert response is None
+        assert cleanup_key == object_key
+        async with session_factory() as session:
+            with pytest.raises(SourceDeletionPendingError):
+                await source_service.remove_cancelled_upload(
+                    session, storage, version_id, object_key
+                )
+        storage.allow_delete_to_finish.set()
+        await deletion_task
+        async with session_factory() as session:
+            version = await session.get(DocumentVersion, version_id)
+            assert version is not None
+            assert version.status == "deletion_pending"
+            assert version.upload_attempt_id == attempt_id
+            assert storage.object_exists is True
+    finally:
+        storage.allow_delete_to_finish.set()
+        if deletion_task is not None and not deletion_task.done():
+            await deletion_task
         await _delete_owner(session_factory, owner_id)
         await engine.dispose()
 
