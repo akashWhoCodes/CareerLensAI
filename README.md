@@ -21,12 +21,14 @@ Requirements: Python 3.12, uv, a configured Supabase project with PostgreSQL and
 
 Configure `backend/.env` from `backend/.env.example`. Provision the runtime PostgreSQL role before applying migrations: it must be a login role with database access, and the separate migration role must be able to grant that role schema/table access and create policies. Set `DATABASE_URL` to the runtime role and `MIGRATION_DATABASE_URL` to the schema-owner role for Alembic. Migration `0005_runtime_access_all_tables` grants CRUD on all six application tables and adds an idempotent backend-role RLS policy without replacing manually configured Supabase policies. These policies permit the backend role to access rows; SQL owner filters remain the user-isolation boundary. Keep both credentials private and separate. Configure Auth issuer/JWKS URLs, private bucket and S3 endpoint, and the approved OpenAI model. Do not commit environment files or put credentials in command history.
 
+The supported v0.1 storage target is Supabase Storage through its S3 endpoint, with the configured file bucket's `versioning_status` kept `DISABLED`. Run `uv run python scripts/verify_live_providers.py` to check the bucket setting and confirm that a synthetic object is inaccessible after deletion. Supabase documents `DISABLED` as the default; versioning can be enabled through its client libraries, while key-only deletes can retain prior versions when it is enabled. Do not enable versioning on the application bucket. Versioned S3 support remains a future production requirement: before using a versioned bucket, deletion must permanently remove each object version and delete marker and retain retryable cleanup state. See [Supabase object versioning](https://supabase.com/docs/guides/storage/buckets/object-versioning) and [S3 compatibility](https://supabase.com/docs/guides/storage/s3/compatibility).
+
 Start FastAPI in a backend PowerShell terminal:
 
 ```powershell
 cd backend
 uv sync --locked
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Add the configured values to .env locally.
 uv run alembic upgrade head
 uv run alembic check
@@ -55,7 +57,7 @@ The backend supports authenticated source upload, processing, listing, preview a
 From `backend/`, run the optional live provider check after local configuration. It performs a PostgreSQL runtime-role write/read/rollback, a temporary private-storage put/get/presign/delete, and native processing of the checked-in synthetic resume. Its output contains status, model, latency and page count only.
 
 ```powershell
-uv run python -m scripts.verify_live_providers
+uv run --locked python -m scripts.verify_live_providers
 ```
 
 For the full browser workflow, keep FastAPI running and use a dedicated empty Supabase test account. From the repository root run:
@@ -92,11 +94,15 @@ corepack pnpm build
 Run backend checks from `backend/`:
 
 ```powershell
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pyright
+uv run --locked python -m pytest
+uv run --locked python -m pytest tests/test_windows_postgres.py
 uv lock --check
-uv run ruff check app tests scripts
-uv run ruff format --check app tests scripts
-uv run pyright app
-uv run python -m pytest
+$env:MIGRATION_DATABASE_URL = "postgresql+psycopg://ci:ci@localhost:5432/careerlens"
+uv run --locked alembic upgrade head --sql
+Remove-Item Env:MIGRATION_DATABASE_URL
 ```
 
-The automated backend API and migration tests use SQLite and fake external providers. PostgreSQL offline SQL rendering and a temporary SQLite upgrade/check verify migration portability; neither substitutes for live PostgreSQL verification. Use the provider check and authenticated browser workflow for live integration evidence.
+The full pytest suite includes a temporary SQLite Alembic upgrade/check, and `test_windows_postgres.py` checks SQLite migration behavior plus PostgreSQL SQL generation without connecting to PostgreSQL. The `upgrade head --sql` command above also renders SQL only. These checks do not substitute for live PostgreSQL verification. Set `CAREERLENS_RUN_POSTGRES_CONCURRENCY=1` in the backend test environment to run the opt-in row-lock regression tests against the configured PostgreSQL runtime role. Use the provider check and authenticated browser workflow for live integration evidence.
