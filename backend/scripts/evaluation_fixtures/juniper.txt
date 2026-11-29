@@ -1,0 +1,4 @@
+SYNTHETIC JOB DESCRIPTION
+Juniper Works - Design Systems Engineer
+Mandatory: Build accessible components with React and TypeScript.
+Preferred: Document component variants.
