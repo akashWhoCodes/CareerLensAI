@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -1204,7 +1205,7 @@ def test_conversations_snapshot_current_sources_and_keep_history_immutable(
 
 
 def test_invalid_evidence_is_rejected_and_retry_keeps_the_same_snapshot(
-    live_client: LiveClient,
+    live_client: LiveClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Do not return fabricated citations, and retry the accepted turn safely."""
     client, _storage, _processor = live_client
@@ -1222,13 +1223,18 @@ def test_invalid_evidence_is_rejected_and_retry_keeps_the_same_snapshot(
         resume_id=resume["id"],
     )
 
-    rejected = client.post(
-        f"/api/v1/conversations/{conversation_id}/turns",
-        headers=auth(),
-        json=payload,
-    )
+    correlation_id = str(uuid4())
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        rejected = client.post(
+            f"/api/v1/conversations/{conversation_id}/turns",
+            headers={**auth(), "x-request-id": correlation_id},
+            json=payload,
+        )
     assert rejected.status_code == 502
     assert rejected.json()["error"]["code"] == "unverifiable_answer"
+    assert rejected.headers["x-request-id"] == correlation_id
+    assert f"request_id={correlation_id}" in caplog.text
+    assert "error_category=grounding_validation" in caplog.text
 
     retried = client.post(
         f"/api/v1/conversations/{conversation_id}/turns",

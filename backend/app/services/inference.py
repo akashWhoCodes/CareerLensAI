@@ -10,12 +10,24 @@ from uuid import UUID
 
 from openai import AsyncOpenAI, OpenAIError
 
+from app.errors import FailureCategory
 from app.schemas import ConversationalAnswerDraft
+from app.services.provider_errors import classify_openai_failure
 from app.settings import Settings
 
 
 class InferenceError(RuntimeError):
     """Raised when the provider cannot return a structured answer."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_category: FailureCategory = (FailureCategory.PROVIDER_FAILURE),
+    ) -> None:
+        """Store a safe failure category separately from the underlying exception."""
+        super().__init__(message)
+        self.failure_category = failure_category
 
 
 @dataclass(frozen=True)
@@ -130,7 +142,10 @@ class OpenAIConversationInference:
         """
         api_key = self.settings.openai_api_key.get_secret_value()
         if not api_key or not self.settings.openai_model:
-            raise InferenceError("Conversational inference is not configured")
+            raise InferenceError(
+                "Conversational inference is not configured",
+                failure_category=FailureCategory.PROVIDER_CONFIGURATION,
+            )
         evidence = [
             {
                 "id": item.id,
@@ -174,10 +189,22 @@ class OpenAIConversationInference:
                 store=False,
             )
         except (OpenAIError, ValueError) as error:
-            raise InferenceError("Conversational inference failed") from error
+            raise InferenceError(
+                "Conversational inference failed",
+                failure_category=classify_openai_failure(error),
+            ) from error
         latency_ms = max(0, round((time.perf_counter() - started) * 1000))
         if response.output_parsed is None:
-            raise InferenceError("The model returned no structured answer")
+            if response.status == "incomplete":
+                category = FailureCategory.INCOMPLETE_MODEL_RESPONSE
+            elif response.status == "failed":
+                category = FailureCategory.PROVIDER_RESPONSE_FAILED
+            else:
+                category = FailureCategory.STRUCTURED_OUTPUT_MISSING
+            raise InferenceError(
+                "The model returned no structured answer",
+                failure_category=category,
+            )
 
         usage = response.usage
         usage_details = usage.input_tokens_details if usage is not None else None

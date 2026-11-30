@@ -5,6 +5,7 @@ import {
   PanelLeftOpen, Plus, ScanLine, SquarePen,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { createClientId } from "@/lib/client-id";
 import { MAX_QUESTION_LENGTH, MockWorkspace } from "@/lib/mock/workspace";
 import type { Conversation, Preview, SourceKind, SourceVersion } from "@/lib/mock/types";
 import type { SendTurnRequest } from "@/lib/api-contracts";
@@ -288,7 +289,7 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
       && previous.jobDescriptionSourceVersionIds.every(
         (jobId, index) => jobId === selectedJobSourceIds[index],
       );
-    const requestId = sameRequest && previous ? previous.requestId : crypto.randomUUID();
+    const requestId = sameRequest && previous ? previous.requestId : createClientId();
     pendingTurns.current.set(id, {
       question,
       resumeSourceVersionId: selectedResume.id,

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import Principal
 from app.errors import (
+    FailureCategory,
     InvalidPdfUploadError,
     ProcessingFailedError,
     SourceConflictError,
@@ -717,15 +718,27 @@ async def process_source(
             document.document_kind != claim.kind
             or document.page_count != claim.page_count
         ):
-            raise ProcessorError("Document processor returned mismatched metadata")
+            raise ProcessorError(
+                "Document processor returned mismatched metadata",
+                failure_category=FailureCategory.STRUCTURED_OUTPUT_VALIDATION,
+            )
         page_numbers = {page.page_number for page in document.pages}
         if page_numbers != set(range(1, claim.page_count + 1)):
-            raise ProcessorError("Document processor returned incomplete pages")
+            raise ProcessorError(
+                "Document processor returned incomplete pages",
+                failure_category=FailureCategory.STRUCTURED_OUTPUT_VALIDATION,
+            )
         evidence_verification = _build_evidence_verification(document, page_texts)
     except (StorageError, PdfValidationError, ProcessorError, ValidationError) as error:
         await mark_processing_failed(session, principal, claim)
         raise ProcessingFailedError(
-            "processing_failed", "The document could not be processed. Retry it later."
+            "processing_failed",
+            "The document could not be processed. Retry it later.",
+            failure_category=(
+                error.failure_category
+                if isinstance(error, ProcessorError)
+                else FailureCategory.DOCUMENT_PROCESSING_FAILURE
+            ),
         ) from error
     return await complete_processing(
         session, principal, claim, document, evidence_verification

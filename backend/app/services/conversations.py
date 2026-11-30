@@ -258,7 +258,7 @@ async def send_turn(
         raise
     except InferenceError as error:
         await _fail_turn(session, prepared, "inference_unavailable")
-        raise InferenceUnavailableError() from error
+        raise InferenceUnavailableError(error.failure_category) from error
     await _complete_turn(session, prepared, answer, result)
     return await get_conversation(session, principal, conversation_id)
 

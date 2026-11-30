@@ -23,6 +23,7 @@ from app.errors import (
     ApplicationError,
     AuthenticationRequiredError,
     ConversationNotFoundError,
+    FailureCategory,
     IdentityProviderUnavailableError,
     InferenceContextTooLargeError,
     InferenceUnavailableError,
@@ -141,6 +142,7 @@ def create_app(
         """Correlate requests and log unexpected failures without their contents."""
         supplied_id = request.headers.get("x-request-id", "")
         request_id = supplied_id if _REQUEST_ID.fullmatch(supplied_id) else str(uuid4())
+        request.state.request_id = request_id
         try:
             response = await call_next(request)
         except Exception as error:
@@ -174,7 +176,7 @@ def create_app(
 
     @app.exception_handler(ApplicationError)
     async def handle_application_error(
-        _request: Request, error: ApplicationError
+        request: Request, error: ApplicationError
     ) -> JSONResponse:
         """Return stable safe errors without exposing provider exceptions."""
         status_code = ERROR_STATUS_CODES.get(type(error))
@@ -187,6 +189,23 @@ def create_app(
                         "message": "The request could not be completed.",
                     }
                 },
+            )
+        if isinstance(error, (InferenceUnavailableError, ProcessingFailedError)):
+            failure_category = error.failure_category
+        elif isinstance(error, UnverifiableAnswerError):
+            failure_category = FailureCategory.GROUNDING_VALIDATION
+        else:
+            failure_category = None
+        if failure_category is not None:
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", request.url.path)
+            logger.warning(
+                "api_request_failed request_id=%s route=%s "
+                "status_code=%s error_category=%s",
+                request.state.request_id,
+                route_path,
+                status_code,
+                failure_category.value,
             )
         return JSONResponse(
             status_code=status_code,

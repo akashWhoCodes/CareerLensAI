@@ -1,5 +1,25 @@
 """Safe application errors shared by service code and HTTP exception handlers."""
 
+from enum import StrEnum
+
+
+class FailureCategory(StrEnum):
+    """Safe, stable categories for provider and answer-validation failures."""
+
+    PROVIDER_CONNECTIVITY = "provider_connectivity"
+    PROVIDER_TIMEOUT = "provider_timeout"
+    PROVIDER_AVAILABILITY = "provider_availability"
+    PROVIDER_REJECTED_REQUEST = "provider_rejected_request"
+    PROVIDER_CONFIGURATION = "provider_configuration"
+    PROVIDER_FAILURE = "provider_failure"
+    PROVIDER_RESPONSE_FAILED = "provider_response_failed"
+    DOCUMENT_PROCESSING_FAILURE = "document_processing_failure"
+    STRUCTURED_OUTPUT_PARSING = "structured_output_parsing"
+    STRUCTURED_OUTPUT_VALIDATION = "structured_output_validation"
+    STRUCTURED_OUTPUT_MISSING = "structured_output_missing"
+    INCOMPLETE_MODEL_RESPONSE = "incomplete_model_response"
+    GROUNDING_VALIDATION = "grounding_validation"
+
 
 class ApplicationError(Exception):
     """Base class for failures that can be returned safely to an API caller."""
@@ -102,9 +122,16 @@ class ProcessingFailedError(ApplicationError):
 
     code = "processing_failed"
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        failure_category: FailureCategory = FailureCategory.DOCUMENT_PROCESSING_FAILURE,
+    ) -> None:
         """Preserve the stable processing code and safe message."""
         super().__init__(message, code=code)
+        self.failure_category = failure_category
 
 
 class SourceDeletionPendingError(ApplicationError):
@@ -152,9 +179,13 @@ class InferenceUnavailableError(ApplicationError):
 
     code = "inference_unavailable"
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        failure_category: FailureCategory = (FailureCategory.PROVIDER_FAILURE),
+    ) -> None:
         """Create a safe retryable provider error."""
         super().__init__("The answer could not be generated. Please retry.")
+        self.failure_category = failure_category
 
 
 class UnverifiableAnswerError(ApplicationError):

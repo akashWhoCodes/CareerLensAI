@@ -1,4 +1,5 @@
 import type { ApiResult, SendTurnRequest, UploadSourceRequest } from "../api-contracts";
+import { createClientId } from "../client-id";
 import type { WorkspaceAdapter } from "../workspace-adapter";
 import { MAX_SELECTED_JOB_DESCRIPTIONS } from "../workspace-types";
 import type {
@@ -107,7 +108,7 @@ export class LiveWorkspace implements WorkspaceAdapter {
 
   createConversation(): Conversation {
     const conversation: Conversation = {
-      id: crypto.randomUUID(),
+      id: createClientId(),
       title: "New conversation",
       turns: [],
     };

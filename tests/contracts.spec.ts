@@ -59,6 +59,21 @@ test("live workspace uses the ready replacement resume for new turns", async () 
   }
 });
 
+test("live workspace creates UUIDs when crypto.randomUUID is unavailable", () => {
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(crypto, "randomUUID");
+  Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined });
+  const workspace = new LiveWorkspace(async () => "synthetic-access-token");
+  try {
+    expect(workspace.createConversation().id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+  } finally {
+    workspace.dispose();
+    if (cryptoDescriptor) Object.defineProperty(crypto, "randomUUID", cryptoDescriptor);
+    else Reflect.deleteProperty(crypto, "randomUUID");
+  }
+});
+
 test("live workspace rejects oversized job selections before making API requests", async () => {
   const originalFetch = globalThis.fetch;
   let requestCount = 0;

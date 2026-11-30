@@ -8,14 +8,24 @@ from typing import Protocol
 
 from openai import AsyncOpenAI, OpenAIError
 
+from app.errors import FailureCategory
 from app.schemas import ProcessedDocumentV1
+from app.services.provider_errors import classify_openai_failure
 from app.settings import Settings
 
 
 class ProcessorError(RuntimeError):
     """Raised when document processing cannot return validated structured data."""
 
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_category: FailureCategory = FailureCategory.DOCUMENT_PROCESSING_FAILURE,
+    ) -> None:
+        """Keep a fixed diagnostic category separate from provider details."""
+        super().__init__(message)
+        self.failure_category = failure_category
 
 
 EXTRACTION_INSTRUCTIONS = """Extract factual evidence from the supplied PDF.
@@ -60,7 +70,10 @@ class OpenAIDocumentProcessor:
         """
         api_key = self.settings.openai_api_key.get_secret_value()
         if not api_key or not self.settings.openai_model:
-            raise ProcessorError("Document processing is not configured")
+            raise ProcessorError(
+                "Document processing is not configured",
+                failure_category=FailureCategory.PROVIDER_CONFIGURATION,
+            )
         encoded_pdf = await asyncio.to_thread(
             lambda: base64.b64encode(data).decode("ascii")
         )
@@ -100,9 +113,21 @@ class OpenAIDocumentProcessor:
                 store=False,
             )
         except (OpenAIError, ValueError) as error:
-            raise ProcessorError("Document processing failed") from error
+            raise ProcessorError(
+                "Document processing failed",
+                failure_category=classify_openai_failure(error),
+            ) from error
         if response.output_parsed is None:
-            raise ProcessorError("Document processor returned no structured result")
+            if response.status == "incomplete":
+                category = FailureCategory.INCOMPLETE_MODEL_RESPONSE
+            elif response.status == "failed":
+                category = FailureCategory.PROVIDER_RESPONSE_FAILED
+            else:
+                category = FailureCategory.STRUCTURED_OUTPUT_MISSING
+            raise ProcessorError(
+                "Document processor returned no structured result",
+                failure_category=category,
+            )
         return response.output_parsed
 
     async def close(self) -> None:
