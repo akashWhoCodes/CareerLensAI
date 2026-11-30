@@ -21,6 +21,34 @@ class FailureCategory(StrEnum):
     GROUNDING_VALIDATION = "grounding_validation"
 
 
+class StructuredOutputDiagnostic(StrEnum):
+    """Fixed, content-free identifiers for structured-output failures."""
+
+    INVALID_JSON = "invalid_json"
+    DUPLICATE_PAGE_NUMBERS = "duplicate_page_numbers"
+    DUPLICATE_EVIDENCE_IDS = "duplicate_evidence_ids"
+    EVIDENCE_PAGE_REFERENCE = "evidence_page_reference"
+    RESUME_HAS_REQUIREMENTS = "resume_has_requirements"
+    JOB_DESCRIPTION_EVIDENCE_KIND = "job_description_evidence_kind"
+    RESUME_EVIDENCE_KIND = "resume_evidence_kind"
+    PAGE_COUNT_RANGE = "page_count_range"
+    PAGE_NUMBER_RANGE = "page_number_range"
+    PAGE_COLLECTION_SIZE = "page_collection_size"
+    EVIDENCE_COLLECTION_SIZE = "evidence_collection_size"
+    REQUIREMENT_COLLECTION_SIZE = "requirement_collection_size"
+    PAGE_TEXT_LENGTH = "page_text_length"
+    EVIDENCE_ID_LENGTH = "evidence_id_length"
+    EVIDENCE_TEXT_LENGTH = "evidence_text_length"
+    EVIDENCE_EXCERPT_LENGTH = "evidence_excerpt_length"
+    DOCUMENT_KIND_INVALID = "document_kind_invalid"
+    EVIDENCE_KIND_INVALID = "evidence_kind_invalid"
+    REQUIREMENT_IMPORTANCE_INVALID = "requirement_importance_invalid"
+    SCHEMA_VERSION_INVALID = "schema_version_invalid"
+    REQUIRED_FIELD_MISSING = "required_field_missing"
+    UNEXPECTED_FIELD = "unexpected_field"
+    OTHER_SCHEMA_CONSTRAINT = "other_schema_constraint"
+
+
 class ApplicationError(Exception):
     """Base class for failures that can be returned safely to an API caller."""
 
@@ -128,10 +156,12 @@ class ProcessingFailedError(ApplicationError):
         message: str,
         *,
         failure_category: FailureCategory = FailureCategory.DOCUMENT_PROCESSING_FAILURE,
+        diagnostic_id: StructuredOutputDiagnostic | None = None,
     ) -> None:
         """Preserve the stable processing code and safe message."""
         super().__init__(message, code=code)
         self.failure_category = failure_category
+        self.diagnostic_id = diagnostic_id
 
 
 class SourceDeletionPendingError(ApplicationError):

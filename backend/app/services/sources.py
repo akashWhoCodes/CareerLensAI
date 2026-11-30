@@ -739,6 +739,9 @@ async def process_source(
                 if isinstance(error, ProcessorError)
                 else FailureCategory.DOCUMENT_PROCESSING_FAILURE
             ),
+            diagnostic_id=(
+                error.diagnostic_id if isinstance(error, ProcessorError) else None
+            ),
         ) from error
     return await complete_processing(
         session, principal, claim, document, evidence_verification

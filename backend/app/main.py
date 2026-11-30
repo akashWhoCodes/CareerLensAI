@@ -199,14 +199,28 @@ def create_app(
         if failure_category is not None:
             route = request.scope.get("route")
             route_path = getattr(route, "path", request.url.path)
-            logger.warning(
-                "api_request_failed request_id=%s route=%s "
-                "status_code=%s error_category=%s",
-                request.state.request_id,
-                route_path,
-                status_code,
-                failure_category.value,
-            )
+            if (
+                isinstance(error, ProcessingFailedError)
+                and error.diagnostic_id is not None
+            ):
+                logger.warning(
+                    "api_request_failed request_id=%s route=%s "
+                    "status_code=%s error_category=%s diagnostic_id=%s",
+                    request.state.request_id,
+                    route_path,
+                    status_code,
+                    failure_category.value,
+                    error.diagnostic_id.value,
+                )
+            else:
+                logger.warning(
+                    "api_request_failed request_id=%s route=%s "
+                    "status_code=%s error_category=%s",
+                    request.state.request_id,
+                    route_path,
+                    status_code,
+                    failure_category.value,
+                )
         return JSONResponse(
             status_code=status_code,
             content={"error": {"code": error.code, "message": error.message}},
