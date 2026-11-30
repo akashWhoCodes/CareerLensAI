@@ -175,7 +175,7 @@ class OpenAIConversationInference:
         try:
             if self._client is None:
                 self._client = AsyncOpenAI(api_key=api_key, timeout=60, max_retries=1)
-            response = await self._client.responses.parse(
+            response = await self._client.responses.create(
                 model=self.settings.openai_model,
                 input=[
                     {"role": "system", "content": SYSTEM_INSTRUCTIONS},
@@ -184,32 +184,44 @@ class OpenAIConversationInference:
                         "content": json.dumps(context, ensure_ascii=False),
                     },
                 ],
-                text_format=ConversationalAnswerDraft,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": ConversationalAnswerDraft.__name__,
+                        "schema": ConversationalAnswerDraft.model_json_schema(),
+                        "strict": True,
+                    }
+                },
                 max_output_tokens=4_000,
                 store=False,
             )
+            if response.status == "incomplete":
+                raise InferenceError(
+                    "The model response was incomplete",
+                    failure_category=FailureCategory.INCOMPLETE_MODEL_RESPONSE,
+                )
+            if response.status != "completed":
+                raise InferenceError(
+                    "The model response did not complete",
+                    failure_category=FailureCategory.PROVIDER_RESPONSE_FAILED,
+                )
+            if not response.output_text:
+                raise InferenceError(
+                    "The model returned no structured answer",
+                    failure_category=FailureCategory.STRUCTURED_OUTPUT_MISSING,
+                )
+            answer = ConversationalAnswerDraft.model_validate_json(response.output_text)
         except (OpenAIError, ValueError) as error:
             raise InferenceError(
                 "Conversational inference failed",
                 failure_category=classify_openai_failure(error),
             ) from error
         latency_ms = max(0, round((time.perf_counter() - started) * 1000))
-        if response.output_parsed is None:
-            if response.status == "incomplete":
-                category = FailureCategory.INCOMPLETE_MODEL_RESPONSE
-            elif response.status == "failed":
-                category = FailureCategory.PROVIDER_RESPONSE_FAILED
-            else:
-                category = FailureCategory.STRUCTURED_OUTPUT_MISSING
-            raise InferenceError(
-                "The model returned no structured answer",
-                failure_category=category,
-            )
 
         usage = response.usage
         usage_details = usage.input_tokens_details if usage is not None else None
         return InferenceResult(
-            answer=response.output_parsed,
+            answer=answer,
             model=self.settings.openai_model,
             provider_request_id=response.id,
             input_tokens=usage.input_tokens if usage is not None else None,

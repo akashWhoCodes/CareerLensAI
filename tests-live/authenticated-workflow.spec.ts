@@ -212,10 +212,29 @@ test("sign-in, PDF processing, grounded turns, citations, and source cleanup", a
     ) {
       throw new Error("Refusing orphan cleanup because workspace sources are not test fixtures.");
     }
+    const cleanupPlan: Array<{ name: string; action: string }> = [];
     for (const name of names) {
       if (!name) throw new Error("Refusing orphan cleanup because a fixture name was unavailable.");
       const row = existingSources.filter({ hasText: name });
-      await page.getByRole("button", { name: `Remove all versions of ${name}` }).click();
+      const actionLabels = [
+        `Remove all versions of ${name}`,
+        `Retry cleanup ${name}`,
+        `Remove failed version ${name}`,
+      ];
+      const availableActions = await Promise.all(
+        actionLabels.map((action) => row.getByRole("button", { name: action }).count()),
+      );
+      const actions = actionLabels.filter((_, index) => availableActions[index] === 1);
+      if (actions.length !== 1) {
+        throw new Error("Refusing orphan cleanup because a fixture has no unique cleanup action.");
+      }
+      const action = actions[0];
+      if (!action) throw new Error("Refusing orphan cleanup because an action was unavailable.");
+      cleanupPlan.push({ name, action });
+    }
+    for (const { name, action } of cleanupPlan) {
+      const row = existingSources.filter({ hasText: name });
+      await page.getByRole("button", { name: action }).click();
       await expect(row).toHaveCount(0);
     }
   }

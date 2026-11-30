@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import base64
+import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from openai import APIStatusError
+from openai import APIStatusError, AsyncOpenAI
 
 from app.schemas import ProcessedDocumentV1
 from app.services import processor as processor_module
@@ -36,9 +37,11 @@ async def test_hostile_pdf_is_data_and_trusted_extraction_rules_are_instructions
     captured: dict[str, object] = {}
 
     class FakeResponses:
-        async def parse(self, **kwargs: object) -> SimpleNamespace:
+        async def create(self, **kwargs: object) -> SimpleNamespace:
             captured.update(kwargs)
-            return SimpleNamespace(output_parsed=processed)
+            return SimpleNamespace(
+                status="completed", output_text=processed.model_dump_json()
+            )
 
     class FakeClient:
         def __init__(self, **_kwargs: object) -> None:
@@ -71,6 +74,132 @@ async def test_hostile_pdf_is_data_and_trusted_extraction_rules_are_instructions
     )
 
 
+def _response_body(status: str, output_text: str) -> dict[str, object]:
+    """Build a complete synthetic Responses API message for SDK transport tests."""
+    return {
+        "id": "resp_synthetic",
+        "created_at": 0,
+        "model": "test-model",
+        "object": "response",
+        "status": status,
+        "output": [
+            {
+                "id": "msg_synthetic",
+                "content": [
+                    {"annotations": [], "text": output_text, "type": "output_text"}
+                ],
+                "role": "assistant",
+                "status": status,
+                "type": "message",
+            }
+        ],
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+    }
+
+
+def _install_sdk_response(
+    monkeypatch: pytest.MonkeyPatch, response_body: dict[str, object]
+) -> tuple[AsyncOpenAI, list[dict[str, object]]]:
+    """Use the real SDK with a synthetic HTTP response at its transport boundary."""
+    requests: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json=response_body, request=request)
+
+    client = AsyncOpenAI(
+        api_key="synthetic-api-key",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    monkeypatch.setattr(processor_module, "AsyncOpenAI", lambda **_kwargs: client)
+    return client, requests
+
+
+@pytest.mark.asyncio
+async def test_incomplete_truncated_response_is_classified_before_parsing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Classify truncated SDK output before the structured parser sees it."""
+    _client, requests = _install_sdk_response(
+        monkeypatch, _response_body("incomplete", '{"schema_version":"1"')
+    )
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+
+    try:
+        with pytest.raises(ProcessorError) as failure:
+            await document_processor.process_pdf(
+                b"%PDF-1.7 synthetic", kind="resume", page_count=1
+            )
+    finally:
+        await document_processor.close()
+
+    assert failure.value.failure_category.value == "incomplete_model_response"
+    assert len(requests) == 1
+    assert requests[0]["text"]["format"]["type"] == "json_schema"
+
+
+@pytest.mark.asyncio
+async def test_completed_malformed_response_keeps_parsing_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep malformed JSON from a completed response in the parsing category."""
+    _client, _requests = _install_sdk_response(
+        monkeypatch, _response_body("completed", '{"schema_version":"1"')
+    )
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+
+    try:
+        with pytest.raises(ProcessorError) as failure:
+            await document_processor.process_pdf(
+                b"%PDF-1.7 synthetic", kind="resume", page_count=1
+            )
+    finally:
+        await document_processor.close()
+
+    assert failure.value.failure_category.value == "structured_output_parsing"
+
+
+@pytest.mark.asyncio
+async def test_completed_structured_response_is_validated_by_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return a Pydantic-validated document from a completed SDK response."""
+    document_json = json.dumps(
+        {
+            "schema_version": "1",
+            "document_kind": "resume",
+            "page_count": 1,
+            "pages": [{"page_number": 1, "normalized_text": "Synthetic page."}],
+            "evidence_items": [],
+            "requirements": [],
+        }
+    )
+    _client, requests = _install_sdk_response(
+        monkeypatch, _response_body("completed", document_json)
+    )
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+
+    try:
+        processed = await document_processor.process_pdf(
+            b"%PDF-1.7 synthetic", kind="resume", page_count=1
+        )
+    finally:
+        await document_processor.close()
+
+    format_config = requests[0]["text"]["format"]
+    assert format_config["name"] == "ProcessedDocumentV1"
+    assert format_config["strict"] is True
+    assert processed.pages[0].normalized_text == "Synthetic page."
+
+
 @pytest.mark.asyncio
 async def test_processor_keeps_provider_availability_category(
     monkeypatch: pytest.MonkeyPatch,
@@ -84,7 +213,7 @@ async def test_processor_keeps_provider_availability_category(
     )
 
     class FakeResponses:
-        async def parse(self, **_kwargs: object) -> object:
+        async def create(self, **_kwargs: object) -> object:
             raise provider_error
 
     class FakeClient:

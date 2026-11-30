@@ -26,10 +26,10 @@ docker compose --env-file compose.env up --build -d
 docker compose --env-file compose.env ps
 
 # Optional: select the Kiri runtime explicitly
-docker-compose --context kiri --env-file compose.env up --build -d
+docker --context kiri compose --env-file compose.env up --build -d
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in any Docker environment, or [http://careerlens.kiri.local](http://careerlens.kiri.local) when using Kiri's local domain routing. The Kiri labels are optional metadata; localhost remains available. FastAPI listens only on the Compose network at `backend:8000`; it has no published port, exposed port metadata, or Kiri domain label. To stop the stack, run `docker compose --env-file compose.env down` (or `docker-compose --context kiri --env-file compose.env down` for Kiri). Apply schema changes separately from `backend/` with `uv run alembic upgrade head` using the configured migration credentials. Run the authenticated browser suite against these containers with `.\scripts\run-live-e2e.ps1 -BaseUrl http://127.0.0.1:3000`; use `.\scripts\run-live-e2e.ps1 -BaseUrl http://careerlens.kiri.local` to exercise Kiri routing. It uses test-account values from the root `.env.local` and does not start another server.
+Open [http://localhost:3000](http://localhost:3000) in any Docker environment, or [http://careerlens.kiri.local](http://careerlens.kiri.local) when using Kiri's local domain routing. The Kiri labels are optional metadata; localhost remains available. FastAPI listens only on the Compose network at `backend:8000`; it has no published port, exposed port metadata, or Kiri domain label. To stop the stack, run `docker compose --env-file compose.env down` (or `docker --context kiri compose --env-file compose.env down` for Kiri). Apply schema changes separately from `backend/` with `uv run alembic upgrade head` using the configured migration credentials. Run the authenticated browser suite against these containers with `.\scripts\run-live-e2e.ps1 -BaseUrl http://127.0.0.1:3000`; use `.\scripts\run-live-e2e.ps1 -BaseUrl http://careerlens.kiri.local` to exercise Kiri routing. It uses test-account values from the root `.env.local` and does not start another server.
 
 ## Run the live backend locally
 

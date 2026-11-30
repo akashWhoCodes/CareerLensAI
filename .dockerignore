@@ -17,3 +17,6 @@ artifacts
 compose.env
 compose.env.*
 **/*.pdf
+!public/fixtures/maya-chen-resume.pdf
+!public/fixtures/frontend-engineer.pdf
+!public/fixtures/design-systems-engineer.pdf
