@@ -10,6 +10,7 @@ import httpx
 import pytest
 from openai import APIStatusError, AsyncOpenAI
 
+from app.errors import StructuredOutputDiagnostic
 from app.schemas import ProcessedDocumentV1
 from app.services import processor as processor_module
 from app.services.processor import OpenAIDocumentProcessor, ProcessorError
@@ -61,6 +62,8 @@ async def test_hostile_pdf_is_data_and_trusted_extraction_rules_are_instructions
     assert isinstance(instructions, str)
     assert "untrusted" in instructions.casefold()
     assert "ignore" in instructions.casefold()
+    assert "globally unique IDs" in instructions
+    assert "never reuse an ID" in instructions
     user_input = captured["input"]
     assert isinstance(user_input, list)
     content = user_input[0]["content"]
@@ -163,6 +166,121 @@ async def test_completed_malformed_response_keeps_parsing_category(
         await document_processor.close()
 
     assert failure.value.failure_category.value == "structured_output_parsing"
+
+
+@pytest.mark.asyncio
+async def test_completed_valid_json_with_invalid_schema_has_validation_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Distinguish valid JSON that violates the document schema from bad JSON."""
+    _client, _requests = _install_sdk_response(
+        monkeypatch, _response_body("completed", '{"schema_version":"1"}')
+    )
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+
+    try:
+        with pytest.raises(ProcessorError) as failure:
+            await document_processor.process_pdf(
+                b"%PDF-1.7 synthetic", kind="resume", page_count=1
+            )
+    finally:
+        await document_processor.close()
+
+    assert failure.value.failure_category.value == "structured_output_validation"
+
+
+@pytest.mark.asyncio
+async def test_custom_page_validator_has_fixed_diagnostic_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Identify duplicate pages without retaining model output or field values."""
+    invalid_document = json.dumps(
+        {
+            "schema_version": "1",
+            "document_kind": "resume",
+            "page_count": 2,
+            "pages": [
+                {"page_number": 1, "normalized_text": "private synthetic text"},
+                {"page_number": 1, "normalized_text": "private synthetic text"},
+            ],
+            "evidence_items": [],
+            "requirements": [],
+        }
+    )
+    _client, _requests = _install_sdk_response(
+        monkeypatch, _response_body("completed", invalid_document)
+    )
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+
+    try:
+        with pytest.raises(ProcessorError) as failure:
+            await document_processor.process_pdf(
+                b"%PDF-1.7 synthetic", kind="resume", page_count=2
+            )
+    finally:
+        await document_processor.close()
+
+    assert failure.value.diagnostic_id == (
+        StructuredOutputDiagnostic.DUPLICATE_PAGE_NUMBERS
+    )
+    assert "private synthetic text" not in str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_duplicate_ids_across_evidence_collections_have_fixed_diagnostic_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject cross-collection ID reuse with a content-free identifier."""
+    invalid_document = json.dumps(
+        {
+            "schema_version": "1",
+            "document_kind": "job_description",
+            "page_count": 1,
+            "pages": [{"page_number": 1, "normalized_text": "Synthetic page."}],
+            "evidence_items": [
+                {
+                    "id": "shared-id",
+                    "kind": "job_requirement",
+                    "text": "private synthetic requirement",
+                    "excerpt": "private synthetic excerpt",
+                    "page_number": 1,
+                }
+            ],
+            "requirements": [
+                {
+                    "id": "shared-id",
+                    "text": "another private synthetic requirement",
+                    "importance": "unspecified",
+                    "excerpt": "another private synthetic excerpt",
+                    "page_number": 1,
+                }
+            ],
+        }
+    )
+    _client, _requests = _install_sdk_response(
+        monkeypatch, _response_body("completed", invalid_document)
+    )
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+
+    try:
+        with pytest.raises(ProcessorError) as failure:
+            await document_processor.process_pdf(
+                b"%PDF-1.7 synthetic", kind="job_description", page_count=1
+            )
+    finally:
+        await document_processor.close()
+
+    assert failure.value.failure_category.value == "structured_output_validation"
+    assert (
+        failure.value.diagnostic_id == StructuredOutputDiagnostic.DUPLICATE_EVIDENCE_IDS
+    )
+    assert "private synthetic" not in str(failure.value)
 
 
 @pytest.mark.asyncio

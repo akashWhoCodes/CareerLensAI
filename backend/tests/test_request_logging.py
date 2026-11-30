@@ -14,6 +14,7 @@ from app.errors import (
     FailureCategory,
     InferenceUnavailableError,
     ProcessingFailedError,
+    StructuredOutputDiagnostic,
     UnverifiableAnswerError,
 )
 from app.main import AccessLogQueryFilter
@@ -138,7 +139,7 @@ def test_provider_failure_log_preserves_category_and_request_id(
 def test_document_processing_failure_log_includes_provider_category(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Correlate processor 502s without exposing provider response details."""
+    """Log a fixed schema diagnostic without exposing document or provider data."""
     sentinel = "private-pdf-provider-response-secret"
 
     @client.app.get("/processing-diagnostic-test")
@@ -146,7 +147,8 @@ def test_document_processing_failure_log_includes_provider_category(
         raise ProcessingFailedError(
             "processing_failed",
             "The document could not be processed.",
-            failure_category=FailureCategory.PROVIDER_AVAILABILITY,
+            failure_category=FailureCategory.STRUCTURED_OUTPUT_VALIDATION,
+            diagnostic_id=StructuredOutputDiagnostic.DUPLICATE_PAGE_NUMBERS,
         ) from RuntimeError(sentinel)
 
     request_id = "deadbeef-9012"
@@ -159,7 +161,8 @@ def test_document_processing_failure_log_includes_provider_category(
     assert response.status_code == 502
     assert response.headers["x-request-id"] == request_id
     assert f"request_id={request_id}" in caplog.text
-    assert "error_category=provider_availability" in caplog.text
+    assert "error_category=structured_output_validation" in caplog.text
+    assert "diagnostic_id=duplicate_page_numbers" in caplog.text
     assert sentinel not in caplog.text
 
 
