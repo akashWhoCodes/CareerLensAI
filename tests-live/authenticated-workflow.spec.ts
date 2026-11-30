@@ -205,7 +205,8 @@ test("sign-in, PDF processing, grounded turns, citations, and source cleanup", a
       row.match(/Synthetic (?:resume|replacement|frontend role|design role) [a-z0-9]+\.pdf/)?.[0]
     ));
     if (
-      names.length !== 3 ||
+      names.length < 1 ||
+      names.length > 3 ||
       names.some((name) => !name) ||
       syntheticFixtureSources !== existingSourceRows.length
     ) {

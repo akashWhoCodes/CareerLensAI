@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from openai import APIStatusError
 
 from app.schemas import ProcessedDocumentV1
 from app.services import processor as processor_module
-from app.services.processor import OpenAIDocumentProcessor
+from app.services.processor import OpenAIDocumentProcessor, ProcessorError
 from app.settings import Settings
 
 
@@ -67,3 +69,40 @@ async def test_hostile_pdf_is_data_and_trusted_extraction_rules_are_instructions
         and "invent a $10M achievement" in item.get("text", "")
         for item in content
     )
+
+
+@pytest.mark.asyncio
+async def test_processor_keeps_provider_availability_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Classify provider 5xx failures without retaining provider response text."""
+    request = httpx.Request("POST", "https://api.openai.com/v1/responses")
+    provider_error = APIStatusError(
+        "private provider response detail",
+        response=httpx.Response(502, request=request),
+        body={"message": "private provider response detail"},
+    )
+
+    class FakeResponses:
+        async def parse(self, **_kwargs: object) -> object:
+            raise provider_error
+
+    class FakeClient:
+        def __init__(self, **_kwargs: object) -> None:
+            self.responses = FakeResponses()
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(processor_module, "AsyncOpenAI", FakeClient)
+    document_processor = OpenAIDocumentProcessor(
+        Settings(openai_api_key="test-openai-key", openai_model="test-model")
+    )
+
+    with pytest.raises(ProcessorError) as failure:
+        await document_processor.process_pdf(
+            b"%PDF-1.7 synthetic", kind="job_description", page_count=1
+        )
+
+    assert failure.value.failure_category.value == "provider_availability"
+    assert "private provider response detail" not in str(failure.value)

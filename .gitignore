@@ -8,6 +8,7 @@ playwright-report/
 test-results/
 .env*
 !.env.example
+compose.env
 __pycache__/
 .pytest_cache/
 .ruff_cache/

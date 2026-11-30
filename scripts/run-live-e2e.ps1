@@ -1,3 +1,6 @@
+[CmdletBinding()]
+param([string]$BaseUrl)
+
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -102,34 +105,50 @@ try {
   $env:TU_USERNAME = ""
   $env:TU_PASSWORD = ""
   $env:NEXT_PUBLIC_WORKSPACE_MODE = "live"
-  $livePort = Get-FreeLoopbackPort
-  $liveBaseUrl = "http://127.0.0.1:$livePort"
-  $liveDistDirName = ".next-live-e2e-$PID"
-  $env:CAREERLENS_LIVE_BASE_URL = $liveBaseUrl
-  $env:CAREERLENS_NEXT_DIST_DIR = $liveDistDirName
-  Write-Host "Starting isolated live frontend on port $livePort."
-
-  $server = Start-Process -FilePath "node" `
-    -ArgumentList @("node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "$livePort") `
-    -WorkingDirectory $repoRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog `
-    -RedirectStandardError $stderrLog -PassThru
-
-  $ready = $false
-  for ($attempt = 0; $attempt -lt 60 -and -not $ready; $attempt++) {
-    $server.Refresh()
-    if ($server.HasExited) {
-      $nextStartupExitCode = $server.ExitCode
-      throw "The isolated live frontend exited before becoming ready."
+  if ($BaseUrl) {
+    $target = [Uri]::new($BaseUrl)
+    if (
+      $target.Scheme -ne "http" -or
+      $target.Host -notin @("localhost", "127.0.0.1", "careerlens.kiri.local") -or
+      $target.AbsolutePath -ne "/" -or
+      $target.Query -or
+      $target.Fragment -or
+      $target.UserInfo
+    ) {
+      throw "BaseUrl must be an HTTP localhost or careerlens.kiri.local URL."
     }
-    $rootStatus = & curl.exe --silent --max-time 3 --output NUL --write-out "%{http_code}" "$liveBaseUrl/" 2>$null
-    $ready = $LASTEXITCODE -eq 0 -and $rootStatus -eq "200"
-    if (-not $ready) { Start-Sleep -Milliseconds 500 }
+    $liveBaseUrl = $BaseUrl.TrimEnd("/")
+    Write-Host "Using the existing application at $liveBaseUrl."
+  } else {
+    $livePort = Get-FreeLoopbackPort
+    $liveBaseUrl = "http://127.0.0.1:$livePort"
+    $liveDistDirName = ".next-live-e2e-$PID"
+    $env:CAREERLENS_NEXT_DIST_DIR = $liveDistDirName
+    Write-Host "Starting isolated live frontend on port $livePort."
+
+    $server = Start-Process -FilePath "node" `
+      -ArgumentList @("node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "$livePort") `
+      -WorkingDirectory $repoRoot -WindowStyle Hidden -RedirectStandardOutput $stdoutLog `
+      -RedirectStandardError $stderrLog -PassThru
+
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 60 -and -not $ready; $attempt++) {
+      $server.Refresh()
+      if ($server.HasExited) {
+        $nextStartupExitCode = $server.ExitCode
+        throw "The isolated live frontend exited before becoming ready."
+      }
+      $rootStatus = & curl.exe --silent --max-time 3 --output NUL --write-out "%{http_code}" "$liveBaseUrl/" 2>$null
+      $ready = $LASTEXITCODE -eq 0 -and $rootStatus -eq "200"
+      if (-not $ready) { Start-Sleep -Milliseconds 500 }
+    }
+    $server.Refresh()
+    if (-not $ready -or $server.HasExited) {
+      if ($server.HasExited) { $nextStartupExitCode = $server.ExitCode }
+      throw "The isolated live frontend did not start on port $livePort."
+    }
   }
-  $server.Refresh()
-  if (-not $ready -or $server.HasExited) {
-    if ($server.HasExited) { $nextStartupExitCode = $server.ExitCode }
-    throw "The isolated live frontend did not start on port $livePort."
-  }
+  $env:CAREERLENS_LIVE_BASE_URL = $liveBaseUrl
   $probeUrl = "$liveBaseUrl/api/backend/api/v1/workspace"
   $probeStatus = & curl.exe --silent --max-time 10 --output $probeBody --write-out "%{http_code}" $probeUrl 2>$null
   if ($LASTEXITCODE -ne 0) { throw "Unauthenticated proxy preflight failed: method=GET url=$probeUrl status=unavailable error_code=unavailable." }

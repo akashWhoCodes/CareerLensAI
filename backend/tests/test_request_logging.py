@@ -10,6 +10,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.database import create_engine
+from app.errors import (
+    FailureCategory,
+    InferenceUnavailableError,
+    ProcessingFailedError,
+    UnverifiableAnswerError,
+)
 from app.main import AccessLogQueryFilter
 from app.settings import Settings
 
@@ -58,6 +64,103 @@ def test_unexpected_exception_log_excludes_exception_message_and_returns_request
     assert secret_marker not in caplog.text
     assert "query-secret" not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+def test_grounding_failure_log_includes_category_and_request_id_without_context(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Correlate rejected answers without logging user or provider content."""
+    sentinel = "private-prompt-document-provider-secret"
+
+    @client.app.get("/grounding-diagnostic-test")
+    async def fail_grounding() -> None:
+        raise UnverifiableAnswerError() from RuntimeError(sentinel)
+
+    request_id = "deadbeef-1234"
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        response = client.get(
+            "/grounding-diagnostic-test",
+            headers={"x-request-id": request_id},
+        )
+
+    assert response.status_code == 502
+    assert response.headers["x-request-id"] == request_id
+    assert f"request_id={request_id}" in caplog.text
+    assert "error_category=grounding_validation" in caplog.text
+    assert sentinel not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "category",
+    [
+        "provider_connectivity",
+        "provider_timeout",
+        "provider_availability",
+        "provider_rejected_request",
+        "provider_configuration",
+        "provider_failure",
+        "provider_response_failed",
+        "document_processing_failure",
+        "structured_output_parsing",
+        "structured_output_validation",
+        "structured_output_missing",
+        "incomplete_model_response",
+    ],
+)
+def test_provider_failure_log_preserves_category_and_request_id(
+    client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+    category: str,
+) -> None:
+    """Log provider failure categories while excluding exception details."""
+    sentinel = "private-prompt-document-provider-secret"
+
+    @client.app.get("/provider-diagnostic-test")
+    async def fail_provider() -> None:
+        raise InferenceUnavailableError(FailureCategory(category)) from RuntimeError(
+            sentinel
+        )
+
+    request_id = "deadbeef-5678"
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        response = client.get(
+            "/provider-diagnostic-test",
+            headers={"x-request-id": request_id},
+        )
+
+    assert response.status_code == 502
+    assert response.headers["x-request-id"] == request_id
+    assert f"request_id={request_id}" in caplog.text
+    assert f"error_category={category}" in caplog.text
+    assert sentinel not in caplog.text
+
+
+def test_document_processing_failure_log_includes_provider_category(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Correlate processor 502s without exposing provider response details."""
+    sentinel = "private-pdf-provider-response-secret"
+
+    @client.app.get("/processing-diagnostic-test")
+    async def fail_processing() -> None:
+        raise ProcessingFailedError(
+            "processing_failed",
+            "The document could not be processed.",
+            failure_category=FailureCategory.PROVIDER_AVAILABILITY,
+        ) from RuntimeError(sentinel)
+
+    request_id = "deadbeef-9012"
+    with caplog.at_level(logging.WARNING, logger="app.main"):
+        response = client.get(
+            "/processing-diagnostic-test",
+            headers={"x-request-id": request_id},
+        )
+
+    assert response.status_code == 502
+    assert response.headers["x-request-id"] == request_id
+    assert f"request_id={request_id}" in caplog.text
+    assert "error_category=provider_availability" in caplog.text
+    assert sentinel not in caplog.text
 
 
 def test_access_log_filter_removes_query_values_but_keeps_path_and_status() -> None:
