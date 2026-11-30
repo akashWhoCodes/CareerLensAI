@@ -186,6 +186,28 @@ async def test_completed_malformed_response_keeps_parsing_category(
 
 
 @pytest.mark.asyncio
+async def test_completed_valid_json_with_invalid_schema_has_validation_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Classify valid JSON that violates the answer schema as validation failure."""
+    _client, _requests = _install_sdk_response(
+        monkeypatch, _response_body("completed", '{"kind":"text"}')
+    )
+    inference = OpenAIConversationInference(
+        Settings(openai_api_key="synthetic-api-key", openai_model="test-model")
+    )
+    request = InferenceRequest(question="synthetic question", evidence=(), history=())
+
+    try:
+        with pytest.raises(InferenceError) as failure:
+            await inference.answer(request)
+    finally:
+        await inference.close()
+
+    assert failure.value.failure_category.value == "structured_output_validation"
+
+
+@pytest.mark.asyncio
 async def test_completed_structured_response_is_validated_by_schema(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -9,6 +9,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from openai import AsyncOpenAI, OpenAIError
+from pydantic import ValidationError
 
 from app.errors import FailureCategory
 from app.schemas import ConversationalAnswerDraft
@@ -211,6 +212,20 @@ class OpenAIConversationInference:
                     failure_category=FailureCategory.STRUCTURED_OUTPUT_MISSING,
                 )
             answer = ConversationalAnswerDraft.model_validate_json(response.output_text)
+        except ValidationError as error:
+            error_types = {
+                issue["type"]
+                for issue in error.errors(include_input=False, include_url=False)
+            }
+            failure_category = (
+                FailureCategory.STRUCTURED_OUTPUT_PARSING
+                if "json_invalid" in error_types
+                else FailureCategory.STRUCTURED_OUTPUT_VALIDATION
+            )
+            raise InferenceError(
+                "Conversational inference returned invalid structured data",
+                failure_category=failure_category,
+            ) from error
         except (OpenAIError, ValueError) as error:
             raise InferenceError(
                 "Conversational inference failed",

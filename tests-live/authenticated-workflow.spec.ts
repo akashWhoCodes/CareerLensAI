@@ -216,6 +216,11 @@ test("sign-in, PDF processing, grounded turns, citations, and source cleanup", a
     for (const name of names) {
       if (!name) throw new Error("Refusing orphan cleanup because a fixture name was unavailable.");
       const row = existingSources.filter({ hasText: name });
+      if ((await row.count()) !== 1) {
+        throw new Error(
+          "Refusing orphan cleanup because a fixture name does not identify exactly one source.",
+        );
+      }
       const actionLabels = [
         `Remove all versions of ${name}`,
         `Retry cleanup ${name}`,
