@@ -92,7 +92,7 @@ class OpenAIDocumentProcessor:
         try:
             if self._client is None:
                 self._client = AsyncOpenAI(api_key=api_key, timeout=90, max_retries=1)
-            response = await self._client.responses.parse(
+            response = await self._client.responses.create(
                 model=self.settings.openai_model,
                 instructions=EXTRACTION_INSTRUCTIONS,
                 input=[
@@ -108,27 +108,41 @@ class OpenAIDocumentProcessor:
                         ],
                     }
                 ],
-                text_format=ProcessedDocumentV1,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": ProcessedDocumentV1.__name__,
+                        "schema": ProcessedDocumentV1.model_json_schema(),
+                        "strict": True,
+                    }
+                },
                 max_output_tokens=16_000,
                 store=False,
+            )
+            if response.status == "incomplete":
+                raise ProcessorError(
+                    "The document processor response was incomplete",
+                    failure_category=FailureCategory.INCOMPLETE_MODEL_RESPONSE,
+                )
+            if response.status != "completed":
+                raise ProcessorError(
+                    "The document processor response did not complete",
+                    failure_category=FailureCategory.PROVIDER_RESPONSE_FAILED,
+                )
+            if not response.output_text:
+                raise ProcessorError(
+                    "Document processor returned no structured result",
+                    failure_category=FailureCategory.STRUCTURED_OUTPUT_MISSING,
+                )
+            processed_document = ProcessedDocumentV1.model_validate_json(
+                response.output_text
             )
         except (OpenAIError, ValueError) as error:
             raise ProcessorError(
                 "Document processing failed",
                 failure_category=classify_openai_failure(error),
             ) from error
-        if response.output_parsed is None:
-            if response.status == "incomplete":
-                category = FailureCategory.INCOMPLETE_MODEL_RESPONSE
-            elif response.status == "failed":
-                category = FailureCategory.PROVIDER_RESPONSE_FAILED
-            else:
-                category = FailureCategory.STRUCTURED_OUTPUT_MISSING
-            raise ProcessorError(
-                "Document processor returned no structured result",
-                failure_category=category,
-            )
-        return response.output_parsed
+        return processed_document
 
     async def close(self) -> None:
         """Close the lazily created HTTP client during application shutdown."""
