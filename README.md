@@ -10,7 +10,7 @@ The goal is not to generate a resume match percentage. It is to make the reasoni
 
 <!-- Before submission: insert a real desktop workspace screenshot using synthetic documents here. Add a mobile view and a citation-preview screenshot below, or link to them. Do not use screenshots containing personal resumes, credentials or signed URLs. -->
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Key technical decisions](#key-technical-decisions) · [RAG and LLM engineering](#rag-and-llm-engineering) · [Engineering standards](#engineering-standards) · [AI-assisted development](#ai-assisted-development-methodology) · [Verification](#verification) · [Productionisation](#productionisation)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Key technical decisions](#key-technical-decisions) · [RAG and LLM engineering](#rag-and-llm-engineering) · [Engineering standards](#engineering-standards) · [AI-assisted development](#ai-assisted-development-methodology) · [What I would do differently](#what-i-would-do-differently-with-more-time) · [Verification](#verification) · [Productionisation](#productionisation)
 
 ## What you can do
 
@@ -235,7 +235,7 @@ Some items below are choices to keep the current implementation small. Others ar
 | Comprehensive screen-reader and accessibility audit | Not completed. Responsive rendering, keyboard interaction, and focus restoration received focused checks, but no full screen-reader audit was run. | Test with assistive technologies before broad public release. |
 | Large comparative LLM benchmark | Not performed. The six-case synthetic evaluation is a baseline, not an exhaustive comparison across models or user documents. | Run a representative, repeated evaluation before claiming model superiority or changing the production model. |
 
-Other user-facing and production gaps are summarized under [Limitations and next steps](#limitations-and-next-steps) and in the [proposed productionisation plan](#productionisation).
+Other user-facing and production gaps are summarized under [What I would do differently with more time](#what-i-would-do-differently-with-more-time) and in the [proposed productionisation plan](#productionisation).
 
 ## Verification
 
@@ -351,13 +351,63 @@ These cases reinforced that generated recommendations need to fit the approved r
 
 Generated changes were reviewed through relevant diffs, tests, quality gates, and review feedback. This does not claim that every generated line received an independent manual audit. Synthetic fixtures are used for routine tests, and logs exclude credentials and document contents. I do not treat unverified model suggestions, invented metrics, or unrun checks as evidence. See the [development log](docs/development-log.md) for milestone-level decisions and actual tool use.
 
-## Limitations and next steps
+## What I would do differently with more time
 
-- The synthetic evaluation set is small. Accuracy and grounding across more diverse resumes, longer postings, scanned PDFs, and repeated adversarial cases remain unverified.
-- Introduce OCR and adaptive text/vision processing if document-quality measurements justify them. Image-only evidence is not independently text-verified today.
-- Strengthen model-output reliability and semantic evaluation. Strict validation detects invalid responses but cannot guarantee that every future response is valid or semantically supported.
-- Add account onboarding/recovery, complete production privacy and deletion policies, per-user quotas, and operational monitoring before broad public access. Document deletion does not automatically erase personal information in historical answers.
-- Evaluate SSE streaming, asynchronous processing, semantic or hybrid retrieval, and provider abstractions when user feedback or workload requirements justify their complexity.
+I would evolve CareerLensAI through controlled, measurable, and reversible improvements rather than replace the working MVP upfront. The current native-PDF and structured SQL retrieval paths provide controls for measuring any alternative. Proposed systems below are future work, not implemented features or benchmark results.
+
+### Current baseline and limitations
+
+The current application uses provider-native PDF processing and deterministic, document-scoped PostgreSQL evidence retrieval. The synthetic evaluation is small, and it does not establish accuracy across a broad range of resumes, layouts, scanned documents, or repeated adversarial cases. Text in image-only pages is not independently verified by `pypdf`. Structured validation and citation checks reduce errors but cannot guarantee semantic support for every model claim. Account onboarding, complete retention and deletion policies, per-user quotas, and production operations also need further work before broad public access. Deleting a source does not automatically remove personal information already present in historical answers.
+
+### Adaptive document processing
+
+I would compare the current native OpenAI PDF processor against an adaptive pipeline. The proposed path would extract selectable PDF text for text-rich documents, use OCR for scanned or image-heavy documents, and use text-based LLM inference as its primary extraction route. If text extraction is insufficient, a conditional vision-based LLM fallback could process the affected pages. LangChain components may help connect extraction steps, and LangGraph may be useful if conditional routing becomes difficult to express clearly with ordinary service code.
+
+Each path would still produce versioned structured evidence with page references and verified source associations. The existing native OpenAI PDF path would remain available as a control baseline and fallback. This could give more control over preprocessing and reduce multimodal input in suitable documents, at the cost of more components, quality checks, and failure paths.
+
+### Embedding-based and hybrid RAG
+
+I would prototype a conventional embedding-based retrieval path alongside the existing deterministic SQL retrieval. LangChain could provide retrieval components, with pgvector storing embeddings in the existing PostgreSQL service. PostgreSQL would continue to enforce owner and document-version filtering and store evidence metadata. Page-aware or semantic chunks, an embedding model, and any hybrid keyword/vector ranking would be chosen through comparative evaluation rather than assumed in advance.
+
+Because PostgreSQL is already part of the application, pgvector is a natural first candidate for vector storage without adding a separate vector service. The current SQL-based retrieval would remain available as a baseline and fallback. I would keep vector retrieval only if it improves retrieval recall, relevance, or grounded answer quality for a measured workload.
+
+### Release gates and progressive delivery
+
+I would add independently controlled, server-side feature flags so experimental strategies can coexist with the stable paths. My preferred initial candidate is [Unleash](https://github.com/Unleash/unleash), a self-hostable open-source alternative to hosted platforms such as LaunchDarkly; I may also compare Flagsmith. This is a proposed infrastructure choice, not a dependency or service in the current release.
+
+Example flags would be `adaptive-document-processing` and `hybrid-rag-retrieval`. They would default to disabled, and flag evaluation would happen on the server, separately from the strategy implementation. If flag configuration is unavailable, the application would use a valid cached configuration when present. If neither is available, it would use the stable baseline. Disabling an experiment would select the baseline for subsequent operations without requiring a full application redeployment.
+
+My rollout process would be:
+
+1. Implement an experimental strategy behind a disabled-by-default flag.
+2. Compare it with the existing baseline on a representative golden dataset.
+3. Enable successful candidates for internal testing.
+4. Start controlled user-based or percentage-based exposure.
+5. Monitor quality, latency, cost, and reliability.
+6. Increase exposure gradually when predefined acceptance criteria are met.
+7. Disable the experiment if it regresses, returning subsequent work to the stable path.
+
+Feature-flag rollback would change future processing or retrieval decisions, not reverse data already persisted. I would preserve backward-compatible contracts, version extraction results, and retain historical source-version associations and citations when strategies change.
+
+### Evaluation-driven promotion
+
+I would expand the evaluation set to cover representative document layouts, scanned documents, ambiguous qualifications, multi-document comparisons, and adversarial inputs. Before implementation is promoted, I would define acceptance criteria and compare:
+
+- Extraction accuracy and completeness.
+- Retrieval recall and relevance.
+- Answer grounding and citation correctness.
+- Hallucinations and unsupported claims.
+- Processing and inference latency.
+- Token consumption and cost.
+- Error and fallback rates.
+
+Evaluation would combine deterministic checks, human-reviewed reference answers, and calibrated LLM-as-a-judge assessments where appropriate. Each result would record the processing strategy, retrieval strategy, model version, and feature-flag variant. I have not set numerical thresholds or generated comparative results for these future experiments.
+
+### Engineering philosophy
+
+The working MVP gives me a baseline against which to judge future changes. I would introduce capabilities behind reversible controls, measure their contribution to user value, evidence quality, performance, and operating cost, and keep them only when results justify the added complexity. LangChain, LangGraph, pgvector, OCR, and feature-flag infrastructure are options for solving demonstrated needs, not goals in themselves.
+
+Other work, such as SSE streaming, asynchronous processing for measured long-running workloads, provider abstractions when multiple providers become necessary, and broader production privacy, deletion, quota, and operational controls, would follow user needs and release requirements. The production gaps and verification not yet completed are also listed under [Deliberately deferred practices](#deliberately-deferred-practices).
 
 ## License
 
