@@ -1,8 +1,9 @@
 # Third-party notices
 
 CareerLensAI includes or builds with the third-party components below. Their
-licenses apply to those components and do not change the proposed license for
-original CareerLensAI source. Versions are taken from the checked-in lockfiles.
+licenses apply to those components and do not change CareerLensAI's selected
+AGPL-3.0-only license for original project source. Versions are taken from the
+checked-in lockfiles.
 
 ## Bundled frontend assets
 
@@ -212,9 +213,10 @@ README states that LGPLv3 components are used under the â€œor any later versionâ
 clause of LGPLv2 or LGPLv2.1. This is a third-party license term, not a
 CareerLensAI licensing declaration. The aom patent terms are distinct from its
 listed BSD license. See the [locked package notice](https://www.npmjs.com/package/%40img/sharp-libvips-linux-x64/v/1.3.4?activeTab=dependencies).
-The frontend runner also retains the project license documents and collected
-dependency license/notice files under `/app/third-party-licenses`; the backend
-image retains Python package license files in `/opt/venv`.
+Both runtime images retain the project `README.md` and root `LICENSE`, plus this
+notice at `/app/docs/THIRD_PARTY_NOTICES.md`. The frontend runner also retains
+collected dependency license/notice files under `/app/third-party-licenses`;
+the backend image retains Python package license files in `/opt/venv`.
 
 **Unresolved distribution review:** the libvips package provides a component
 inventory and upstream links, but the image does not contain separate full
