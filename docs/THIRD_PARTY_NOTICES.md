@@ -117,6 +117,8 @@ The frontend uses icons from `lucide-react` 1.83.0. The package is under the
 ISC License. Its listed Feather-derived icons are additionally attributed to
 Cole Bemis and covered by the MIT License. Both notices are reproduced here
 from the [upstream package license](https://github.com/lucide-icons/lucide/blob/main/LICENSE).
+The standalone README mark in `docs/assets/logo.svg` reproduces Lucide's
+ScanLine icon and is covered by the ISC notice above.
 
 ```text
 ISC License

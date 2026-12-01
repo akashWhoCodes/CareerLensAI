@@ -1,6 +1,38 @@
-# CareerLensAI
+<p align="center">
+  <img src="./docs/assets/logo.svg" alt="CareerLensAI" width="100" />
+</p>
 
-**Document-grounded career intelligence for job seekers.**
+<h1 align="center">CareerLensAI</h1>
+
+<p align="center">
+  <strong>Document-grounded career intelligence for job seekers.</strong>
+</p>
+
+<p align="center">
+  Understand your fit. Discover your gaps. Prepare with confidence.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB" alt="Python" />
+  <img src="https://img.shields.io/badge/Next.js-16-000000" alt="Next.js" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/OpenAI-Responses_API-412991" alt="OpenAI" />
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker" />
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/License-AGPL--3.0--only-334155" alt="License" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#rag-and-llm-engineering">AI Engineering</a> ·
+  <a href="#verification">Verification</a> ·
+  <a href="#productionisation">Productionisation</a>
+</p>
+
+---
 
 CareerLensAI helps candidates understand how their experience aligns with multiple job opportunities. Upload a resume and job descriptions, compare requirements, identify skills that are not evidenced in the resume, and prepare for interviews using a conversational workspace with page-level citations.
 
