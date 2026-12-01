@@ -4,20 +4,56 @@ CareerLensAI is a private, document-grounded career intelligence workspace. The 
 
 The frontend links to this repository's source code and identifies its AGPL-3.0 license. A production deployment must link to the exact corresponding source version using a release tag or commit permalink, not a moving branch link.
 
-## Run the mock frontend
+## Bootstrap the application
 
-Requirements: Node.js 20.9 or newer and Corepack (or pnpm 12 directly).
+Run the bootstrap from the repository root using Bash. It works with Linux/macOS Bash, Git Bash, and WSL where the required tools are available. It does not install operating-system packages or provision cloud resources.
 
-```powershell
-corepack pnpm install
-corepack pnpm dev
+Run `bash scripts/setup.sh --help` to see the available options.
+
+For the mock UI, install Node.js 20.9 or newer and Corepack (or the repository-pinned pnpm version), then run:
+
+```bash
+bash scripts/setup.sh --mock
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Mock mode is the default and makes no backend, Supabase, storage or model calls. Uploaded PDFs stay in the current browser session; synthetic PDFs power sample answers and citations.
+This installs frontend dependencies with the frozen lockfile and serves mock mode at `http://localhost:3000`. No provider credentials are needed. Press Ctrl-C to stop the dev server.
+
+For live mode, install Docker Engine with the Compose plugin, Python 3.12 and uv, then run:
+
+```bash
+bash scripts/setup.sh --live
+```
+
+The script copies `compose.env.example` and `backend/.env.example` only when the corresponding files are missing. It reports missing or template values by key name and never prints configuration values. Edit the local files with credentials and endpoints from the already provisioned services, then rerun. The script installs the locked backend dependencies and prompts before applying migrations. Only an explicit `yes` runs `alembic upgrade head`; otherwise migrations are skipped, and the existing database must already have the current schema. Compose starts only after that decision and reports both service health states.
+
+The normal app URL is `http://localhost:3000`; stop the stack with:
+
+```bash
+docker compose --env-file compose.env down
+```
+
+Kiri is optional. When its Docker context is configured, start with `bash scripts/setup.sh --live --context kiri`; the app is also available at `http://careerlens.kiri.local`, and the script prints the matching `docker --context kiri compose ... down` command. Docker Compose keeps FastAPI private on the internal network.
+
+To create missing templates and validate configuration without checking Docker, installing dependencies or running migrations:
+
+```bash
+bash scripts/setup.sh --live --validate-only
+```
+
+## Manual Supabase provisioning
+
+The bootstrap reuses existing infrastructure; it does not create cloud resources. Before live setup, complete these steps in Supabase/OpenAI:
+
+- Create or select the Supabase Cloud project and configure Auth. Register a user for manual sign-in; the script does not create users.
+- Provision the restricted PostgreSQL runtime login role before migrations. Configure `DATABASE_URL` for this role and `MIGRATION_DATABASE_URL` for the separate schema-owner role, which must be able to grant runtime access and create policies.
+- Create the private S3-compatible Storage bucket and its access credentials. Keep bucket versioning disabled for this release.
+- Configure the project URL and publishable key in `compose.env`, and set the Auth issuer/JWKS URLs, storage endpoint/region/bucket/credentials, database URLs, and OpenAI key/model in `backend/.env`.
+
+These public frontend values are passed only as build arguments. Backend credentials are loaded from `backend/.env` when the API container starts; its migration URL is cleared, and migrations never run during application startup.
 
 ## Run the live app with Docker Compose
 
-Use Docker Compose (Kiri is optional), an existing `backend/.env` with the runtime database and provider settings, and the public Supabase values from `.env.local`. Copy `compose.env.example` to `compose.env` and set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. These public values are passed only as frontend build arguments. Backend credentials are loaded from `backend/.env` when the API container starts; its migration URL is cleared, and migrations never run during application startup.
+The bootstrap above is the recommended startup path. For manual operation, use an existing configured `compose.env` and `backend/.env`:
 
 From the repository root in PowerShell:
 
