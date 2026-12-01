@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Create owner-scoped workspace and immutable document versions.
 
 Revision ID: 0001_source_versions

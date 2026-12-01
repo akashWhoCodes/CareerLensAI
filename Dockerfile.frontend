@@ -18,6 +18,11 @@ ENV NEXT_PUBLIC_WORKSPACE_MODE=${NEXT_PUBLIC_WORKSPACE_MODE} \
     NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL} \
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
 RUN corepack enable && corepack pnpm build
+RUN mkdir -p /app/.next/standalone/third-party-licenses \
+    && find /app/node_modules/.pnpm -type f \( \
+        -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \
+        -o -iname 'copyright*' -o -iname 'authors*' \) \
+        -exec sh -c 'for source do relative=${source#/app/node_modules/.pnpm/}; destination=/app/.next/standalone/third-party-licenses/$relative; mkdir -p "$(dirname "$destination")"; cp "$source" "$destination"; done' sh {} +
 
 FROM base AS runner
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
@@ -26,6 +31,7 @@ RUN groupadd --system --gid 1001 nextjs \
 COPY --from=builder --chown=nextjs:nextjs /app/public ./public
 COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nextjs /app/LICENSE /app/COPYRIGHT.md /app/THIRD_PARTY_NOTICES.md ./
 USER nextjs
 EXPOSE 3000
 CMD ["node", "server.js"]

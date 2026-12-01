@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Track the upload attempt allowed to finalize a source version.
 
 Revision ID: 0006_document_upload_attempts

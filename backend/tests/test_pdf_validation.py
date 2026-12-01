@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """PDF boundary tests using generated synthetic files."""
 
 from __future__ import annotations

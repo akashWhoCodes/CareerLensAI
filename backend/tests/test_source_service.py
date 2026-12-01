@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Tests for source lifecycle rules without making HTTP requests."""
 
 from collections.abc import AsyncIterator

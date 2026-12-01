@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import { defineConfig } from "@playwright/test";
 
 const url = process.env.CAREERLENS_LIVE_BASE_URL ?? "http://127.0.0.1:3101";

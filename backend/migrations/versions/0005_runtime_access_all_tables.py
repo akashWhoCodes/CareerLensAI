@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Grant the runtime role access to all application tables.
 
 Revision ID: 0005_runtime_access_all_tables

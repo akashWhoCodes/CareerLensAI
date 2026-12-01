@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Supabase-compatible JWT verification and authenticated principal types."""
 
 from __future__ import annotations

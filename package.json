@@ -2,6 +2,8 @@
   "name": "careerlens-ai",
   "version": "0.0.2",
   "private": true,
+  "author": "Akash Srikanth",
+  "license": "AGPL-3.0-only",
   "packageManager": "pnpm@12.23.0",
   "scripts": {
     "dev": "next dev",

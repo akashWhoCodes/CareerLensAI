@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 /** Create a UUID when the secure-context-only randomUUID method is unavailable. */
 export function createClientId(): string {
   const browserCrypto = globalThis.crypto;

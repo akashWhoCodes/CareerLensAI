@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Owner-scoped conversation and immutable inference turn operations."""
 
 from __future__ import annotations

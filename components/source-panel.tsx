@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import { FileText, History, LockKeyhole, PanelLeftClose, Plus, RotateCw, X } from "lucide-react";
 import type { MouseEvent } from "react";
 import type { Conversation, SourceVersion } from "@/lib/mock/types";
