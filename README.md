@@ -58,7 +58,7 @@ The goal is not to generate a resume match percentage. It is to make the reasoni
 
 A short walkthrough of CareerLensAI in live mode.
 
-[demo.webm](https://github.com/user-attachments/assets/b874a452-d164-4e9e-8f05-a1c2df08a9e8)
+[demo.webm](https://github.com/user-attachments/assets/9e0149b6-b6ed-4e65-9824-d02fd1743238)
 
 ## Product and design philosophy
 
