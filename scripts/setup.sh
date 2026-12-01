@@ -6,7 +6,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODE=""
-DOCKER_CONTEXT=""
+SELECTED_DOCKER_CONTEXT=""
 VALIDATE_ONLY=0
 
 usage() {
@@ -48,7 +48,7 @@ while (($#)); do
       ;;
     --context)
       (($# >= 2)) || fail '--context requires a Docker context name.' 2
-      DOCKER_CONTEXT="$2"
+      SELECTED_DOCKER_CONTEXT="$2"
       shift
       ;;
     --validate-only)
@@ -73,8 +73,8 @@ if [[ -z "$MODE" ]]; then
 fi
 
 [[ "$MODE" == live || "$VALIDATE_ONLY" == 0 ]] || fail '--validate-only applies only to --live.' 2
-[[ -z "$DOCKER_CONTEXT" || "$MODE" == live ]] || fail '--context applies only to --live.' 2
-if [[ -n "$DOCKER_CONTEXT" && ! "$DOCKER_CONTEXT" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+[[ -z "$SELECTED_DOCKER_CONTEXT" || "$MODE" == live ]] || fail '--context applies only to --live.' 2
+if [[ -n "$SELECTED_DOCKER_CONTEXT" && ! "$SELECTED_DOCKER_CONTEXT" =~ ^[A-Za-z0-9_.-]+$ ]]; then
   fail 'Docker context names may contain only letters, numbers, dots, underscores and hyphens.' 2
 fi
 
@@ -143,9 +143,22 @@ read_env_value() {
       sub(/^[^=]*=/, "", value)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
       first = substr(value, 1, 1)
-      last = substr(value, length(value), 1)
-      if ((first == "\"" && last == "\"") || (first == sprintf("%c", 39) && last == sprintf("%c", 39))) {
-        value = substr(value, 2, length(value) - 2)
+      if (first == "\"" || first == sprintf("%c", 39)) {
+        escaped = 0
+        for (i = 2; i <= length(value); i++) {
+          ch = substr(value, i, 1)
+          if (escaped) { escaped = 0; continue }
+          if (ch == "\\") { escaped = 1; continue }
+          if (ch == first) {
+            tail = substr(value, i + 1)
+            if (tail ~ /^[[:space:]]*(#.*)?$/) value = substr(value, 2, i - 2)
+            break
+          }
+        }
+      } else {
+        sub(/[[:space:]]+#.*/, "", value)
+        sub(/^#.*/, "", value)
+        sub(/[[:space:]]+$/, "", value)
       }
       result = value
       found = 1
@@ -255,18 +268,37 @@ find_python312() {
 }
 
 docker_compose() {
-  if [[ -n "$DOCKER_CONTEXT" ]]; then
-    docker --context "$DOCKER_CONTEXT" compose "$@"
+  if [[ -n "$SELECTED_DOCKER_CONTEXT" ]]; then
+    docker --context "$SELECTED_DOCKER_CONTEXT" compose "$@"
   else
     docker compose "$@"
   fi
+}
+
+effective_docker_endpoint() {
+  local context="${SELECTED_DOCKER_CONTEXT:-${DOCKER_CONTEXT:-}}"
+  if [[ -z "$context" && -n "${DOCKER_HOST:-}" ]]; then
+    printf '%s\n' "$DOCKER_HOST"
+    return
+  fi
+  if [[ -z "$context" ]]; then
+    context="$(docker context show 2>/dev/null)" || return 1
+  fi
+  docker context inspect "$context" --format '{{.Endpoints.docker.Host}}' 2>/dev/null
+}
+
+docker_endpoint_is_local() {
+  case "$1" in
+    unix://*|npipe://*) return 0 ;;
+  esac
+  [[ "$1" =~ ^(tcp|http|https)://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?/?$ ]]
 }
 
 check_live_prerequisites() {
   command -v docker >/dev/null 2>&1 || fail 'Docker Engine CLI is required. Install Docker Desktop or Docker Engine with Compose manually.' 10
   docker_compose version >/dev/null 2>&1 || fail 'Docker Compose plugin is unavailable for the selected Docker context.' 10
   local server_version
-  if ! server_version="$(if [[ -n "$DOCKER_CONTEXT" ]]; then docker --context "$DOCKER_CONTEXT" info --format '{{.ServerVersion}}' 2>/dev/null; else docker info --format '{{.ServerVersion}}' 2>/dev/null; fi)" || [[ -z "$server_version" ]]; then
+  if ! server_version="$(if [[ -n "$SELECTED_DOCKER_CONTEXT" ]]; then docker --context "$SELECTED_DOCKER_CONTEXT" info --format '{{.ServerVersion}}' 2>/dev/null; else docker info --format '{{.ServerVersion}}' 2>/dev/null; fi)" || [[ -z "$server_version" ]]; then
     fail 'Cannot connect to the Docker Engine. Start it and check the selected Docker context.' 10
   fi
   find_python312
@@ -281,8 +313,8 @@ wait_for_health() {
     [[ -n "$id" ]] || fail "Compose did not create the $service service." 12
     state=""
     for ((attempt = 1; attempt <= 60; attempt++)); do
-      if [[ -n "$DOCKER_CONTEXT" ]]; then
-        state="$(docker --context "$DOCKER_CONTEXT" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$id" 2>/dev/null || true)"
+      if [[ -n "$SELECTED_DOCKER_CONTEXT" ]]; then
+        state="$(docker --context "$SELECTED_DOCKER_CONTEXT" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$id" 2>/dev/null || true)"
       else
         state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$id" 2>/dev/null || true)"
       fi
@@ -328,12 +360,18 @@ run_live() {
   wait_for_health
   info 'Container health checks only confirm HTTP service health; they do not verify database schema or external providers.'
 
-  info 'Application is available at http://localhost:3000'
-  if [[ "$DOCKER_CONTEXT" == kiri ]]; then
-    info 'Kiri local domain: http://careerlens.kiri.local'
+  local endpoint
+  if endpoint="$(effective_docker_endpoint)" && docker_endpoint_is_local "$endpoint"; then
+    info 'Application is available at http://localhost:3000'
+    if [[ "${SELECTED_DOCKER_CONTEXT:-${DOCKER_CONTEXT:-}}" == kiri ]]; then
+      info 'Kiri local domain: http://careerlens.kiri.local'
+    fi
+  else
+    info 'Containers are healthy on the selected Docker host. If the endpoint is remote, forward local port 3000 to port 3000 on the Docker host loopback interface to access the application.'
+    info 'Local application availability has not been established.'
   fi
-  if [[ -n "$DOCKER_CONTEXT" ]]; then
-    info "Shutdown: docker --context $DOCKER_CONTEXT compose --env-file compose.env down"
+  if [[ -n "$SELECTED_DOCKER_CONTEXT" ]]; then
+    info "Shutdown: docker --context $SELECTED_DOCKER_CONTEXT compose --env-file compose.env down"
   else
     info 'Shutdown: docker compose --env-file compose.env down'
   fi
