@@ -44,46 +44,24 @@ The design prioritises simplicity, accessibility, contextual control and explain
 Requires Node.js 20.9 or newer and Corepack (or the pinned pnpm version).
 
 ```bash
-corepack pnpm install --frozen-lockfile
-corepack pnpm dev
+bash scripts/setup.sh --mock
 ```
 
-Open <http://localhost:3000>.
+The script installs dependencies from the lockfile and starts the mock workspace at <http://localhost:3000>. Press Ctrl-C to stop it.
 
 Mock mode is the default when no live-mode setting is provided. It uses synthetic sample documents and simulated answers; uploaded PDFs stay in the browser and are not actually analysed. No model, database or storage credentials are required.
 
 ### Run real document analysis (live mode)
 
-Requires Docker with the Compose plugin, Python 3.12 and uv for migrations, a Supabase project with Auth, PostgreSQL and private S3-compatible Storage, and an OpenAI API key with access to the configured model.
-
-1. Copy `compose.env.example` to `compose.env` and set the public Supabase URL and publishable key.
-2. Copy `backend/.env.example` to `backend/.env`. Configure the database URLs, JWT issuer/JWKS, private S3-compatible bucket and OpenAI settings. The evaluated model configuration is `OPENAI_MODEL=gpt-6-luna`. Provision an Auth user and a restricted database runtime login role separately. Keep storage versioning disabled for this release.
-3. Apply migrations using the separate schema-owner credentials:
-
-   ```bash
-   cd backend
-   uv sync --locked
-   uv run alembic upgrade head
-   uv run alembic check
-   cd ..
-   ```
-
-4. Build and start the two application services:
-
-   ```bash
-   docker compose --env-file compose.env up --build -d
-   docker compose --env-file compose.env ps
-   ```
-
-5. Open <http://localhost:3000>, sign in with the provisioned account, upload a resume and one or more job descriptions, and ask a question such as “Which mandatory requirements are not evidenced by my resume?”
-
-Stop the services with:
+Requires Docker Engine with the Compose plugin, Python 3.12 and uv, an existing Supabase project with Auth, PostgreSQL and private S3-compatible Storage, and an OpenAI API key for the configured model.
 
 ```bash
-docker compose --env-file compose.env down
+bash scripts/setup.sh --live
 ```
 
-Kiri is optional. Its local domain is `http://careerlens.kiri.local` when domain routing is enabled. To select that runtime explicitly, use `docker --context kiri compose --env-file compose.env up --build -d` and the corresponding `down` command.
+The script creates `compose.env` and `backend/.env` from their templates only when absent, then checks required settings without displaying their values. Configure any reported keys and rerun it. Before starting, it asks whether to apply database migrations with the separate migration credentials; answer `yes` to apply them or leave the schema unchanged and continue. Supabase roles, storage and Auth users must be provisioned separately. Keep storage versioning disabled for this release. See [the detailed setup guide](docs/development.md) for the manual provisioning steps.
+
+The app is available at <http://localhost:3000>. Stop the services with `docker compose --env-file compose.env down`. Kiri is optional: use `bash scripts/setup.sh --live --context kiri` for <http://careerlens.kiri.local>; the script prints the matching shutdown command. Run `bash scripts/setup.sh --live --validate-only` to check configuration without Docker or migrations. Use `bash scripts/setup.sh --help` to see all options.
 
 Live mode sends documents to the configured OpenAI API and stores documents and analysis in the configured backend services. Use synthetic documents for public demonstrations. Never commit credentials, real resumes or local environment files.
 
