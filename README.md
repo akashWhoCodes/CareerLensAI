@@ -351,6 +351,24 @@ These cases reinforced that generated recommendations need to fit the approved r
 
 Generated changes were reviewed through relevant diffs, tests, quality gates, and review feedback. This does not claim that every generated line received an independent manual audit. Synthetic fixtures are used for routine tests, and logs exclude credentials and document contents. I do not treat unverified model suggestions, invented metrics, or unrun checks as evidence. See the [development log](docs/development-log.md) for milestone-level decisions and actual tool use.
 
+### My do's and don'ts when working with AI coding assistants
+
+**Do:**
+
+- I establish requirements, architecture boundaries, and acceptance criteria first, and keep persistent repository guidance in `AGENTS.md` so coding agents and sessions follow the same constraints.
+- I work in small, reviewable milestones that can be verified independently. I give assistants relevant context and clear constraints, and use them for implementation, debugging, test generation, technical exploration, and documentation.
+- I assess generated work pragmatically against KISS, YAGNI, DRY, and SOLID. I verify behavior with tests, static analysis, application checks, and review feedback, then record decisions, results, and limitations.
+- I retain ownership of product direction, architecture, and release approvals.
+
+**Don't:**
+
+- I do not blindly accept generated code, architecture proposals, or automated review findings. I do not let coding agents expand approved scope without developer approval, or add frameworks, dependencies, and abstractions without a demonstrated need.
+- I do not weaken security, validation, or tests to make a change pass, or expose credentials and personal documents to AI tools without need.
+- I do not accept fabricated benchmarks, test results, or unsupported technical claims.
+- I do not allow autonomous commits, pushes, or deployments, delegate engineering judgment or product ownership, or use generated explanations in place of understanding and being able to defend the implementation.
+
+I view AI coding assistants as engineering productivity multipliers, not replacements for engineering judgment. My objective is repeatable, maintainable work aligned with my engineering preferences through persistent instructions, explicit boundaries, focused milestones, and measurable verification.
+
 ## What I would do differently with more time
 
 I would evolve CareerLensAI through controlled, measurable, and reversible improvements rather than replace the working MVP upfront. The current native-PDF and structured SQL retrieval paths provide controls for measuring any alternative. Proposed systems below are future work, not implemented features or benchmark results.
