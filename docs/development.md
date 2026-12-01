@@ -24,7 +24,7 @@ For live mode, install Docker Engine with the Compose plugin, Python 3.12 and uv
 bash scripts/setup.sh --live
 ```
 
-The script copies `compose.env.example` and `backend/.env.example` only when the corresponding files are missing. It reports missing or template values by key name and never prints configuration values. Edit the local files with credentials and endpoints from the already provisioned services, then rerun. The script installs the locked backend dependencies and prompts before applying migrations. Only an explicit `yes` runs `alembic upgrade head`; otherwise migrations are skipped, and the existing database must already have the current schema. Compose starts only after that decision and reports both service health states.
+The script copies `compose.env.example` and `backend/.env.example` only when the corresponding files are missing. It reports missing or template values by key name and never prints configuration values. Edit the local files with credentials and endpoints from the already provisioned services, then rerun. The script installs the locked backend dependencies and prompts before applying migrations. Only an explicit `yes` runs `alembic upgrade head`; otherwise migrations are skipped, and the existing database must already have the current schema. Compose starts only after that decision and reports both service health states. These checks only confirm the frontend HTTP response and the API `/healthz` response. API health does not probe PostgreSQL, verify the Alembic schema revision, or contact Auth, Storage, or OpenAI; run migrations separately and use the provider/live integration checks to confirm those dependencies.
 
 The normal app URL is `http://localhost:3000`; stop the stack with:
 
@@ -42,14 +42,55 @@ bash scripts/setup.sh --live --validate-only
 
 ## Manual Supabase provisioning
 
-The bootstrap reuses existing infrastructure; it does not create cloud resources. Before live setup, complete these steps in Supabase/OpenAI:
+The bootstrap reuses existing infrastructure; it does not create cloud resources. Before live setup, complete these steps in Supabase/OpenAI.
 
-- Create or select the Supabase Cloud project and configure Auth. Register a user for manual sign-in; the script does not create users.
-- Provision the restricted PostgreSQL runtime login role before migrations. Configure `DATABASE_URL` for this role and `MIGRATION_DATABASE_URL` for the separate schema-owner role, which must be able to grant runtime access and create policies.
-- Create the private S3-compatible Storage bucket and its access credentials. Keep bucket versioning disabled for this release.
-- Configure the project URL and publishable key in `compose.env`, and set the Auth issuer/JWKS URLs, storage endpoint/region/bucket/credentials, database URLs, and OpenAI key/model in `backend/.env`.
+### PostgreSQL roles
 
-These public frontend values are passed only as build arguments. Backend credentials are loaded from `backend/.env` when the API container starts; its migration URL is cleared, and migrations never run during application startup.
+Create a dedicated runtime login role before applying migrations. In the Supabase SQL editor, use the project administrator or another role authorized to create roles. Replace the password placeholder with a unique generated secret; do not commit it or paste it into chat:
+
+```sql
+CREATE ROLE careerlens_runtime
+  LOGIN PASSWORD '<GENERATED_RUNTIME_PASSWORD>'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+GRANT CONNECT ON DATABASE postgres TO careerlens_runtime;
+```
+
+If the role already exists, use `ALTER ROLE careerlens_runtime LOGIN PASSWORD '<GENERATED_RUNTIME_PASSWORD>';` to set its login password. Keep it least-privileged: the application role does not need ownership, role-creation or database-creation privileges. Migration `0005_runtime_access_all_tables` grants it `USAGE` on `public`, CRUD on the six application tables, and an idempotent RLS policy. Run migrations through a separate schema-owner/admin role that can grant those privileges and create policies; never use the runtime credential as the migration credential.
+
+Use the database host and port shown in the Supabase connection settings. URL-encode reserved characters in both passwords. These are mapping examples; replace every placeholder locally:
+
+```dotenv
+DATABASE_URL=postgresql+psycopg://careerlens_runtime:<URL_ENCODED_RUNTIME_PASSWORD>@<DATABASE_HOST>:<DATABASE_PORT>/postgres?sslmode=require
+MIGRATION_DATABASE_URL=postgresql+psycopg://<MIGRATION_ROLE>:<URL_ENCODED_MIGRATION_PASSWORD>@<DATABASE_HOST>:<DATABASE_PORT>/postgres?sslmode=require
+```
+
+### Auth, Storage and model settings
+
+Register an Auth user for manual sign-in; the bootstrap does not create users. Create a private S3-compatible Storage bucket and access keys, and keep bucket versioning disabled for this release. Copy the project values into the local files using this mapping:
+
+```dotenv
+# compose.env: public browser configuration
+NEXT_PUBLIC_SUPABASE_URL=https://<PROJECT_REF>.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<SUPABASE_PUBLISHABLE_KEY>
+
+# backend/.env: server-only settings
+AUTH_ISSUER_URL=https://<PROJECT_REF>.supabase.co/auth/v1
+AUTH_JWKS_URL=https://<PROJECT_REF>.supabase.co/auth/v1/.well-known/jwks.json
+AUTH_AUDIENCE=authenticated
+S3_ENDPOINT_URL=https://<PROJECT_REF>.supabase.co/storage/v1/s3
+S3_PUBLIC_ENDPOINT_URL=
+S3_REGION=<SUPABASE_S3_REGION>
+S3_ADDRESSING_STYLE=path
+S3_BUCKET=<PRIVATE_BUCKET_NAME>
+S3_ACCESS_KEY_ID=<SUPABASE_S3_ACCESS_KEY>
+S3_SECRET_ACCESS_KEY=<SUPABASE_S3_SECRET_KEY>
+OPENAI_API_KEY=<OPENAI_API_KEY>
+OPENAI_MODEL=gpt-6-luna
+```
+
+Use the S3 region supplied for the Supabase project, not the template value `local`. `S3_PUBLIC_ENDPOINT_URL` is optional: leave it unset or empty when `S3_ENDPOINT_URL` is also reachable by the browser. The backend uses `S3_ENDPOINT_URL` as the presigning endpoint fallback. If the browser needs a different reachable URL, configure `S3_PUBLIC_ENDPOINT_URL` with that `https://` endpoint; a localhost value is rejected for this Cloud setup. Keep all backend credentials in `backend/.env`; the public Supabase values in `compose.env` are passed only as frontend build arguments.
+
+Backend credentials are loaded from `backend/.env` when the API container starts; its migration URL is cleared, and migrations never run during application startup.
 
 ## Run the live app with Docker Compose
 

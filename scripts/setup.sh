@@ -163,7 +163,8 @@ is_placeholder() {
 is_local_endpoint() {
   local value
   value="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
-  [[ "$value" == *localhost* || "$value" == *127.0.0.1* || "$value" == *0.0.0.0* ]]
+  [[ "$value" == *localhost* || "$value" == *127.0.0.1* || \
+    "$value" == *0.0.0.0* || "$value" == *::1* ]]
 }
 
 validate_file_keys() {
@@ -174,6 +175,9 @@ validate_file_keys() {
     if is_placeholder "$value"; then
       printf '  - %s (%s)\n' "$key" "$display"
       invalid=1
+    elif [[ "$key" == S3_REGION ]] && [[ "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" == local ]]; then
+      printf '  - %s (%s): replace the local template region with the Supabase Cloud S3 region\n' "$key" "$display"
+      invalid=1
     elif [[ "$key" == *_URL && "$key" != NEXT_PUBLIC_SUPABASE_URL ]] && is_local_endpoint "$value"; then
       printf '  - %s (%s): replace the local template endpoint with your configured Supabase Cloud URL\n' "$key" "$display"
       invalid=1
@@ -183,6 +187,25 @@ validate_file_keys() {
     fi
   done
   return "$invalid"
+}
+
+validate_optional_public_endpoint() {
+  local value
+  value="$(read_env_value backend/.env S3_PUBLIC_ENDPOINT_URL)"
+  [[ -z "$value" ]] && return 0
+  if is_placeholder "$value"; then
+    printf '  - S3_PUBLIC_ENDPOINT_URL (backend/.env): unset it to use S3_ENDPOINT_URL, or configure a browser-reachable URL\n'
+    return 1
+  fi
+  if is_local_endpoint "$value"; then
+    printf '  - S3_PUBLIC_ENDPOINT_URL (backend/.env): remove the stale localhost endpoint or configure a browser-reachable Supabase Cloud URL\n'
+    return 1
+  fi
+  if [[ ! "$value" =~ ^[Hh][Tt][Tt][Pp][Ss]?://[^[:space:]]+$ ]]; then
+    printf '  - S3_PUBLIC_ENDPOINT_URL (backend/.env): configure an http:// or https:// endpoint, or leave it unset\n'
+    return 1
+  fi
+  return 0
 }
 
 prepare_and_validate_configuration() {
@@ -203,6 +226,7 @@ prepare_and_validate_configuration() {
     DATABASE_URL MIGRATION_DATABASE_URL AUTH_ISSUER_URL AUTH_JWKS_URL AUTH_AUDIENCE \
     S3_ENDPOINT_URL S3_REGION S3_BUCKET S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY \
     OPENAI_API_KEY OPENAI_MODEL || invalid=1
+  validate_optional_public_endpoint || invalid=1
   if ((invalid)); then
     cat >&2 <<'EOF'
 Configuration is incomplete. Edit the listed keys in those local files using
@@ -300,6 +324,7 @@ run_live() {
   info 'Building and starting the existing Compose services...'
   docker_compose --env-file compose.env up --build -d || fail 'Docker Compose could not build or start the services.' 12
   wait_for_health
+  info 'Container health checks only confirm HTTP service health; they do not verify database schema or external providers.'
 
   info 'Application is available at http://localhost:3000'
   if [[ "$DOCKER_CONTEXT" == kiri ]]; then
