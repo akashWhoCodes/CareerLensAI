@@ -215,7 +215,7 @@ Possible next steps include model comparisons, adaptive document preprocessing, 
 - **Frontend:** Strict TypeScript, ESLint, reusable UI components, responsive desktop and mobile layouts, and a typed adapter boundary keep presentation, fixtures, and transport concerns separate. Keyboard paths and focus restoration are covered by Playwright checks; a comprehensive assistive-technology audit remains incomplete.
 - **Reliability and security:** Client turn IDs make retried submissions idempotent. Database uniqueness constraints, row locks, processing-attempt IDs, and expiring leases protect concurrent work. Uploads, selected sources, context, outputs, provider timeouts, and retries are bounded. Errors are translated to safe categories. The backend validates JWT signatures, issuer, audience, and expiry; filters every resource by verified ownership; uses a least-privilege database role; and stores files privately with short-lived signed previews. Logs omit credentials, prompts, SQL values, and document contents. Secrets stay server-side.
 - **Testing and delivery:** Critical behavior has focused pytest and Playwright regression coverage. Routine tests use synthetic documents and mocked providers; authenticated provider tests are opt-in. A six-case synthetic AI evaluation, version-controlled Alembic migrations, `uv.lock` and `pnpm-lock.yaml`, and GitHub Actions backend quality gates support repeatable changes. Pull-request review findings are checked against code before acting on them. Docker images run as non-root and Compose health checks verify HTTP service availability, not external provider or schema readiness.
-- **Project notices:** Original project files use copyright and SPDX declarations. The root license is preserved, and bundled dependency and asset attributions are recorded in `THIRD_PARTY_NOTICES.md`.
+- **Project notices:** Original project files use copyright and SPDX declarations. The root license is preserved, and bundled dependency and asset attributions are recorded in [the third-party notices](docs/THIRD_PARTY_NOTICES.md).
 
 The repository's [AGENTS.md](AGENTS.md) makes these standards persistent for coding agents. Its scope rules, dependency restrictions, security requirements, test expectations, and definition of done also require human approval for material architectural changes and commits. These controls guide development; they are not a security certification.
 
@@ -429,4 +429,14 @@ Other work, such as SSE streaming, asynchronous processing for measured long-run
 
 ## License
 
-CareerLensAI is a document-grounded career intelligence assistant. Copyright (C) 2026 Akash Srikanth. It is licensed under **AGPL-3.0-only**. The official GNU AGPL v3.0 text, including its original application guidance and placeholder, is preserved in [LICENSE](LICENSE). See [COPYRIGHT.md](COPYRIGHT.md) for the project notice and warranty disclaimer and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled third-party assets and dependency licensing. Any hosted deployment must make the corresponding source available and link to the exact deployed version.
+CareerLensAI is a document-grounded career intelligence assistant that helps candidates understand how their experience aligns with multiple job descriptions.
+
+Copyright (C) 2026 Akash Srikanth
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+CareerLensAI is licensed under the GNU Affero General Public License, version 3 only. The complete official license text, including its original application guidance and placeholder, remains in the root [LICENSE](LICENSE) file.
+
+**Warranty disclaimer:** To the extent permitted by applicable law, the program is provided "as is", without warranty of any kind, express or implied. See section 15 of [LICENSE](LICENSE) for the complete warranty disclaimer.
+
+Third-party components and assets remain under their own licenses. See [third-party notices](docs/THIRD_PARTY_NOTICES.md) for bundled assets, dependency licensing, and documented limitations. Any hosted deployment must make the corresponding source available and link to the exact deployed version.

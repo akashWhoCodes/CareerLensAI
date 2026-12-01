@@ -4,7 +4,9 @@
 .next-*
 node_modules
 backend
-docs
+docs/**
+!docs/
+!docs/THIRD_PARTY_NOTICES.md
 scripts
 tests
 tests-live
