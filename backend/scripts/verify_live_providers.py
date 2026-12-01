@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run credential-safe PostgreSQL, S3, and synthetic-PDF provider checks."""
 
 from __future__ import annotations

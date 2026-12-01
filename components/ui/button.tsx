@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import { clsx } from "clsx";
 import type { ComponentProps } from "react";
 import { twMerge } from "tailwind-merge";

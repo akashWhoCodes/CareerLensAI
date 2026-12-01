@@ -6,7 +6,7 @@ CareerLensAI helps candidates understand how their experience aligns with multip
 
 The goal is not to generate a resume match percentage. It is to make the reasoning behind a fit assessment inspectable, so the candidate can verify the supporting evidence and decide what to do next.
 
-![Python](https://img.shields.io/badge/Python-3.12-3776AB) ![Next.js](https://img.shields.io/badge/Next.js-16-000000) ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-database-4169E1) ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED) ![License](https://img.shields.io/badge/License-AGPL--3.0-334155)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB) ![Next.js](https://img.shields.io/badge/Next.js-16-000000) ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-database-4169E1) ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED) ![License](https://img.shields.io/badge/License-AGPL--3.0--only-334155)
 
 <!-- Before submission: insert a real desktop workspace screenshot using synthetic documents here. Add a mobile view and a citation-preview screenshot below, or link to them. Do not use screenshots containing personal resumes, credentials or signed URLs. -->
 
@@ -251,4 +251,4 @@ The developer retained responsibility for scope, stack selection, architecture a
 
 ## License
 
-CareerLensAI is licensed under the [GNU Affero General Public License v3.0](LICENSE). Any hosted deployment must make the corresponding source available and link to the exact deployed version.
+CareerLensAI is a document-grounded career intelligence assistant. Copyright (C) 2026 Akash Srikanth. It is licensed under **AGPL-3.0-only**. The official GNU AGPL v3.0 text, including its original application guidance and placeholder, is preserved in [LICENSE](LICENSE). See [COPYRIGHT.md](COPYRIGHT.md) for the project notice and warranty disclaimer and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled third-party assets and dependency licensing. Any hosted deployment must make the corresponding source available and link to the exact deployed version.

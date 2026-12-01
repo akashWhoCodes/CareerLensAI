@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 

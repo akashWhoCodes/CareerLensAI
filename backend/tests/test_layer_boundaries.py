@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Architectural boundary checks for the FastAPI and source-service layers."""
 
 import ast

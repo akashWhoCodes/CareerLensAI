@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Add persisted conversations, inference turns, and immutable source snapshots.
 
 Revision ID: 0002_conversations

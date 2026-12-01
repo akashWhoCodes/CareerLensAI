@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Apply the backend access policy to conversation tables.
 
 Revision ID: 0004_conversation_rls

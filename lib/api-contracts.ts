@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import type { Conversation, SourceKind, SourceVersion } from "./workspace-types";
 
 export type ApiResult<T> = { value: T; error?: never } | { value?: never; error: string };

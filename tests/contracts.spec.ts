@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { LiveWorkspace } from "@/lib/live/workspace";
 import { MockWorkspace } from "@/lib/mock/workspace";

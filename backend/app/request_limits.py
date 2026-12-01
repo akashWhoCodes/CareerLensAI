@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """ASGI middleware that caps upload bodies before multipart parsing."""
 
 from __future__ import annotations

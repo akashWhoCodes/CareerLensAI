@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Grant the runtime role access to conversation tables.
 
 Revision ID: 0003_runtime_conversation_grants

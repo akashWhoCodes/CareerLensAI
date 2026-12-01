@@ -1,7 +1,9 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 
 import {
-  ArrowRight, ArrowUp, ChevronDown, CircleAlert, Files, LockKeyhole, LogOut,
+  ArrowRight, ArrowUp, ChevronDown, CircleAlert, Code2, Files, LockKeyhole, LogOut,
   PanelLeftOpen, Plus, ScanLine, SquarePen,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
@@ -366,16 +368,14 @@ export function Workspace({ adapter: providedAdapter, onSignOut }: WorkspaceProp
         <p className="workspace-caption">Career intelligence workspace</p>
         <a className="source-code-link" href="https://github.com/akashWhoCodes/CareerLensAI" target="_blank"
           rel="noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.08c-3.14.68-3.8-1.33-3.8-1.33-.5-1.3-1.22-1.65-1.22-1.65-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.58 1.2 3.2.92.1-.71.38-1.2.7-1.48-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.24 1.13-3.03-.11-.28-.49-1.43.11-2.99 0 0 .92-.3 3.08 1.16a10.7 10.7 0 0 1 5.6 0c2.13-1.46 3.06-1.16 3.06-1.16.61 1.56.23 2.71.12 2.99.7.79 1.12 1.8 1.12 3.03 0 4.32-2.63 5.27-5.14 5.55.4.35.75 1.03.75 2.08v3.09c0 .3.2.65.78.54A11.2 11.2 0 0 0 12 .8Z" />
-          </svg><span>Source code</span>
+          <Code2 aria-hidden="true" size={18} /><span>Source code</span>
         </a>
         {workspace.mode === "mock" ? <details className="mock-menu">
           <summary><span className="mock-label">Mock<span className="mock-label-extra"> mode</span></span><ChevronDown size={14} /></summary>
           <div className="mock-menu-content">
             <p>Answers use synthetic sample documents. Uploaded PDFs stay in this browser session.</p>
-            <p>Open source under <a className="license-link" href="https://github.com/akashWhoCodes/CareerLensAI/blob/main/LICENSE"
-              target="_blank" rel="noreferrer">AGPL-3.0</a>.</p>
+            <p>Copyright (C) 2026 Akash Srikanth. Open source under <a className="license-link" href="https://github.com/akashWhoCodes/CareerLensAI/blob/main/LICENSE"
+              target="_blank" rel="noreferrer">AGPL-3.0-only</a>.</p>
             <Button variant="ghost" onClick={(event) => {
               failNextUpload.current = true;
               setAnnouncement("The next PDF processing attempt will simulate a failure.");

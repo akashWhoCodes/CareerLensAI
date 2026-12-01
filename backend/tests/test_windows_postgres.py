@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Migration and Uvicorn loop checks for Windows PostgreSQL support."""
 
 from __future__ import annotations

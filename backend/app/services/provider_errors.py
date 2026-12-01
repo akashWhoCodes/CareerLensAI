@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Safe failure classification for the shared OpenAI provider integration."""
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError

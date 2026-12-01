@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """HTTP contract and lifecycle tests with synthetic PDFs and provider fakes."""
 
 from __future__ import annotations

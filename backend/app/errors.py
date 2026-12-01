@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Safe application errors shared by service code and HTTP exception handlers."""
 
 from enum import StrEnum

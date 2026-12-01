@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Akash Srikanth
+# SPDX-License-Identifier: AGPL-3.0-only
 """Deterministic JWT verification tests using a synthetic signed key."""
 
 from __future__ import annotations

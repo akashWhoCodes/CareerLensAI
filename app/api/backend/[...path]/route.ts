@@ -1,3 +1,5 @@
+// Copyright (C) 2026 Akash Srikanth
+// SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024 + 64 * 1024;
