@@ -39,6 +39,13 @@ The design prioritises simplicity, accessibility, contextual control and explain
 
 ## Quick start
 
+Clone the repository and run setup commands from its root. Requirements: Git and Bash; Bash is available on Linux/macOS, through Git Bash on Windows, or in WSL.
+
+```bash
+git clone https://github.com/akashWhoCodes/CareerLensAI.git
+cd CareerLensAI
+```
+
 ### Explore the UI without credentials (mock mode)
 
 Requires Node.js 20.9 or newer and Corepack (or the pinned pnpm version).
@@ -59,7 +66,7 @@ Requires Docker Engine with the Compose plugin, Python 3.12 and uv, an existing 
 bash scripts/setup.sh --live
 ```
 
-The script creates `compose.env` and `backend/.env` from their templates only when absent, then checks required settings without displaying their values. Configure any reported keys and rerun it. Before starting, it asks whether to apply database migrations with the separate migration credentials; answer `yes` to apply them or leave the schema unchanged and continue. Supabase roles, storage and Auth users must be provisioned separately. Keep storage versioning disabled for this release. See [the detailed setup guide](docs/development.md) for the manual provisioning steps.
+The script creates `compose.env` and `backend/.env` from their templates only when absent, then checks required settings without displaying their values. Configure any reported keys and rerun it. Before starting, it asks whether to apply database migrations with the separate migration credentials; answer `yes` to apply them or leave the schema unchanged and continue. Its container health checks confirm the frontend and API HTTP endpoints respond; they do not confirm database schema or Auth, Storage, and OpenAI readiness. Supabase roles, storage and Auth users must be provisioned separately. Keep storage versioning disabled for this release. See [the detailed setup guide](docs/development.md) for the manual provisioning steps.
 
 The app is available at <http://localhost:3000>. Stop the services with `docker compose --env-file compose.env down`. Kiri is optional: use `bash scripts/setup.sh --live --context kiri` for <http://careerlens.kiri.local>; the script prints the matching shutdown command. Run `bash scripts/setup.sh --live --validate-only` to check configuration without Docker or migrations. Use `bash scripts/setup.sh --help` to see all options.
 
