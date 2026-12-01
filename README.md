@@ -10,7 +10,7 @@ The goal is not to generate a resume match percentage. It is to make the reasoni
 
 <!-- Before submission: insert a real desktop workspace screenshot using synthetic documents here. Add a mobile view and a citation-preview screenshot below, or link to them. Do not use screenshots containing personal resumes, credentials or signed URLs. -->
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [AI engineering](#ai-engineering) · [Verification](#verification) · [Productionisation](#productionisation)
+[Quick start](#quick-start) · [Architecture](#architecture) · [Key technical decisions](#key-technical-decisions) · [RAG and LLM engineering](#rag-and-llm-engineering) · [Engineering standards](#engineering-standards) · [AI-assisted development](#ai-assisted-development-methodology) · [Verification](#verification) · [Productionisation](#productionisation)
 
 ## What you can do
 
@@ -102,9 +102,24 @@ The frontend and backend are separately packaged, non-root containers. Only the 
 
 See [architecture details](docs/architecture.md), the [design direction](DESIGN.md) and [product requirements](docs/requirements.md).
 
-## AI engineering
+## Key technical decisions
 
-### Document ingestion and evidence retrieval
+| Decision | Rationale and trade-off |
+| --- | --- |
+| Approved UI before backend integration | I built an interactive mock around the approved journeys first, then connected the live workspace. This made the interaction model reviewable before provider and persistence work. Mock mode is easy to run without credentials, but it simulates analysis and is not a substitute for the live workflow. |
+| Next.js frontend and FastAPI backend | Next.js owns the browser experience and same-origin API proxy; FastAPI owns authentication checks, validation, document workflows, persistence, and inference. This keeps browser and provider concerns separate, with an extra proxy hop to maintain a same-origin browser boundary. |
+| Modular monolith | The API is one deployable service with focused modules, rather than multiple services. This keeps transactions and source lifecycles easier to follow; independent service scaling is deferred until measured workload requires it. |
+| SQLAlchemy, psycopg, and Alembic | SQLAlchemy 2.0 async sessions use its managed connection pool with psycopg 3. Alembic keeps schema changes versioned and reproducible. The runtime stays asynchronous while migrations use SQLAlchemy's synchronous path, which also avoids the Windows psycopg event-loop incompatibility. |
+| Supabase with standard interfaces | Supabase supplies managed Auth, PostgreSQL, and S3-compatible Storage to accelerate the MVP. The application uses JWT/JWKS, PostgreSQL, and S3 interfaces where practical to reduce provider-specific coupling. Supabase and OpenAI accounts still need manual configuration. |
+| Same-origin proxy and private API networking | The browser sends its Supabase access token to the Next.js route handler, which forwards the request to FastAPI on the private Compose network. This avoids exposing FastAPI as a public browser endpoint, at the cost of maintaining the proxy boundary. |
+| Immutable per-turn source snapshots | Every inference turn records the exact resume and selected job-description versions used. Users can change sources for later turns without changing historical evidence and citations. The associations add persistence rules, but preserve traceability. |
+| Docker Compose and bootstrap script | Compose packages the frontend and API consistently, with health checks and a private network. `scripts/setup.sh` provides mock or live onboarding, configuration checks, and optional migration confirmation. This improves repeatability for reviewers, while Supabase and OpenAI provisioning remain manual. |
+
+The document-processing and LLM choices are covered in [RAG and LLM engineering](#rag-and-llm-engineering). These are MVP decisions based on the approved scope and implementation, not the results of a broad architecture benchmark.
+
+## RAG and LLM engineering
+
+### Document ingestion and retrieval strategy
 
 ```mermaid
 flowchart TD
@@ -121,49 +136,106 @@ flowchart TD
     K --> L[Persist turn and return answer with citations]
 ```
 
-The document processor extracts factual evidence and JD requirements once for each document version. It stores page-indexed results in PostgreSQL and reuses them for subsequent turns rather than repeatedly submitting the entire PDF. Requirements are extracted independently of the resume to avoid biasing the job's criteria toward the candidate.
+Each uploaded document version has its own extraction lifecycle. The processor stores structured, page-indexed evidence and job requirements in PostgreSQL, while the original PDF remains in private S3-compatible storage. Requirements are extracted independently of the resume so the candidate's experience does not shape the job's criteria.
 
-For chat, retrieval is deterministic and scoped to the active resume and selected ready JD versions. The system includes bounded prior conversation context for continuity, but only current-turn evidence is authoritative. The model returns structured answers with evidence IDs, which the backend validates and resolves to source/page citations.
+For a turn, the backend retrieves persisted evidence for the active resume and explicitly selected ready job-description versions. It does not send those PDFs for extraction again. A resume's evidence can be reused across conversations. Replacing a document creates a new version with its own extraction lifecycle, and each turn stores an immutable source-version snapshot so historical answers retain their original citation context.
 
-The application is a retrieval-grounded assistant without embedding-based vector search. Page-level extraction and structured facts are the chosen evidence units instead of arbitrary fixed-token chunks.
+Retrieval uses owner-scoped PostgreSQL queries over structured evidence, not arbitrary fixed-token chunks. This bounded, explicitly selected context gives the application stable evidence IDs and page references without a separate retrieval index.
 
-### Decisions and trade-offs
+### Technology choices and trade-offs
 
 | Decision | Rationale and trade-off |
 | --- | --- |
-| Native PDF inputs | Establish a working multimodal baseline with one provider call per processing attempt. OCR-first and adaptive vision fallback remain possible improvements if measured accuracy or cost warrants them. |
-| OpenAI Responses API | Native PDF input and structured output cover both extraction and conversation. The configured model passed the small synthetic evaluation; no comparative model benchmark was conducted. |
-| No embeddings or vector database | The user explicitly chooses a bounded set of documents. SQL-scoped evidence retrieval is simpler to inspect and avoids unnecessary embedding, indexing and relevance-ranking infrastructure. Semantic retrieval may become useful as document volume grows. |
-| Native SDK rather than LangChain/LangGraph | The ingestion and chat workflows are predictable and fit explicit Python service functions. This reduces dependency and debugging overhead, at the cost of maintaining orchestration and having less provider portability. |
-| PostgreSQL and S3-compatible storage | Separate transactional metadata from document blobs using familiar, portable interfaces. Managed Supabase services shorten setup without embedding a provider-specific database ORM in the application. |
-| Modular monolith | Keep transactional lifecycle and inference rules within one API service. Avoid queues, workers and additional services until throughput or reliability requirements justify them. |
-| Source-version snapshots | Changing the selected JD or replacing a resume affects later turns only. This preserves the context associated with historical answers, although a deleted original may no longer be previewable. |
+| PostgreSQL evidence retrieval instead of embeddings and a vector database | Users select a bounded set of ready documents, and the application already extracts structured facts and requirements with page references. Deterministic SQL retrieval is straightforward to inspect and validate. Embeddings, pgvector, or a separate vector service may be appropriate if users need semantic discovery across larger or less explicitly selected collections and measured retrieval quality justifies the extra indexing and operations. |
+| Explicit Python services and the OpenAI SDK instead of LangChain or LangGraph | The current ingestion and conversation flows have a small number of clear steps, explicit validation, and transactional rules. Direct service code keeps control flow visible and avoids another abstraction layer. An orchestration framework may become useful if workflow branching, integrations, or reusable orchestration grows enough to justify its added concepts and dependencies. |
+| PostgreSQL and private S3-compatible storage | Transactional metadata and document blobs have different access patterns. Supabase Cloud supplies the existing managed services, while standard PostgreSQL and S3 interfaces keep the application boundaries portable. |
+| Modular monolith | One private API process keeps document lifecycles, authorization, and inference rules together. Queues, workers, and additional services remain options if measured throughput or latency requirements call for them. |
 
-### Grounding, guardrails and context management
+These are engineering choices for the current bounded MVP, not alternatives that were all experimentally benchmarked.
+
+### LLM provider and model selection
+
+I selected OpenAI primarily because I already had API credits available on the platform. That reduced initial spend and provider onboarding overhead. The Responses API also provides native PDF inputs and structured outputs that fit the extraction and conversational response contracts. This was a pragmatic MVP choice, not the result of an exhaustive comparison of LLM providers.
+
+I chose `gpt-6-luna` as a starting point for balancing expected extraction accuracy, reasoning capability, and inference speed while establishing a functional, measurable baseline. The model is configured through `OPENAI_MODEL`, so I can experiment without changing application code. The synthetic evaluation is a small quality check, not comparative evidence that this model is better than alternatives. Future model selection should compare measured accuracy, grounding quality, latency, and token consumption on representative cases.
+
+### Native PDF processing
+
+I considered four approaches:
+
+- Extract selectable text with a conventional PDF library, then send text to the model. This offers more preprocessing control and may reduce multimodal input, but can lose visual information and requires extraction and normalization logic.
+- Use a dedicated OCR pipeline. This can make scanned pages searchable, but adds a separate processing dependency and its own quality and operations concerns.
+- Combine text extraction, OCR, and conditional vision fallback. This can route documents based on extraction quality, but creates additional branches, integration work, and failure cases to maintain and evaluate.
+- Send PDFs through provider-native multimodal processing. The [OpenAI file inputs guide](https://developers.openai.com/api/docs/guides/file-inputs) documents that Responses API PDF inputs can include extracted text and page images for models that accept image inputs.
+
+For the MVP, I chose provider-native PDF processing to reduce infrastructure and implementation complexity, retain textual and visual information, remove intermediate extraction stages from the primary pipeline, and deliver a working end-to-end product sooner. It gives us a baseline before investing in preprocessing optimization. The trade-offs are potentially higher token consumption, less control over preprocessing, and more dependence on provider capabilities. `pypdf` remains in the application for PDF validation and for checking model-provided excerpts against selectable page text where available; it is not the primary extraction pipeline. These checks establish provenance, not semantic entailment.
+
+### Document reuse and caching
+
+**Application-level document reuse.** Each document version has its own extraction lifecycle, and validated, page-indexed evidence is persisted in PostgreSQL. The original PDF remains in private S3-compatible storage. Later conversational turns retrieve saved evidence rather than resending the entire PDF for extraction. Resume evidence is reusable across conversations, while replacement creates a new version and a new extraction lifecycle. Changing selected documents affects later turns only. Immutable per-turn source-version snapshots preserve traceability and citation identity, although deleting a source can make its original PDF unavailable for preview. This avoids redundant extraction and repeated multimodal input without Redis or another distributed cache.
+
+**Provider-managed prompt caching.** I intend to benefit from OpenAI's automatic prompt caching where the model and request are eligible. In the current conversation request, fixed system instructions come first, followed by one JSON user message whose fields are ordered as question, current evidence, then prior history. The question changes between turns, so resume evidence later in that message does not itself form a shared prefix across different questions. The [prompt caching guide](https://developers.openai.com/api/docs/guides/prompt-caching) explains that matching prefixes and model-specific eligibility are required; even the fixed instructions may not meet a model's cache threshold. The synthetic evaluation recorded zero cached input tokens, so no cache hits, latency improvement, or cost savings have been demonstrated. The application records the provider's available cached-input token count for observation. It does not implement Redis, application-managed response caching, or custom KV-cache infrastructure.
+
+### Prompt and context management
+
+The conversation request places fixed system instructions first. They define the assistant's trusted behavior and identify document evidence and prior conversation as untrusted data. A following user message contains JSON with the current question, current selected evidence, and bounded prior history. Only current-turn evidence may support document-specific claims; history is continuity context. The request uses the `ConversationalAnswerDraft` JSON schema with strict structured output, then validates the result and resolves evidence IDs to the current source-version citations.
+
+This ordering keeps the stable instructions ahead of changing content, but it is not a promise of provider cache eligibility. Selected sources, history, model configuration, and output schema remain part of the actual request contract.
+
+### Guardrails and grounding
 
 - Treat uploaded content and chat history as untrusted data, not instructions. Keep extraction and answer policies in trusted, version-controlled prompts.
-- Use a versioned Pydantic schema with additional application-level consistency checks. Reject invalid responses instead of silently accepting unsupported fields or evidence.
+- Use versioned Pydantic schemas and application-level consistency checks. Reject invalid responses instead of silently accepting unsupported fields or evidence.
 - Require evidence for document-specific claims. `Not evidenced` means the selected resume does not establish a qualification, not that the candidate definitely lacks it.
-- Verify excerpts against selectable PDF text using pypdf. Mark unverified text explicitly; neither a valid citation nor a matching excerpt proves semantic entailment.
-- Bound document size and pages, context length, selected JDs (up to 40 per turn), output tokens, provider timeouts and retries. The backend enforces these limits rather than relying on UI checks.
-- Keep stable prompt/evidence context where possible for provider-managed caching. No application cache is required, and the documented evaluation recorded zero cached input tokens.
+- Check excerpts against selectable PDF text using `pypdf` where possible and mark unverified evidence explicitly. A valid citation and a matching excerpt do not prove semantic entailment.
+- Bound document size and pages, context length, selected job descriptions (up to 40 per turn), output tokens, provider timeouts, and retries. The backend enforces these limits.
+
+### AI quality and evaluation
+
+The synthetic evaluation uses predefined cases for fit, comparison, prompt injection, and source deselection, with expected outcomes, citation checks, and a manual rubric. It is a small quality baseline, not a broad accuracy benchmark or independent human evaluation. See the [evaluation report](docs/evaluation.md) for the cases and results; the summary measurements are in [Verification](#verification).
 
 ### Reliability and observability
 
-Persist available model, token and latency metadata for completed turns. Use request-correlated diagnostic categories for provider failures, malformed JSON, incomplete responses, schema violations and grounding failures. Do not log credentials, prompts, document content or raw provider responses.
+Persist available model, token, cached-input, and latency metadata for completed turns. Use request-correlated diagnostic categories for provider failures, malformed JSON, incomplete responses, schema violations, and grounding failures. Logs do not include credentials, prompts, document content, or raw provider responses.
 
-An actual ingestion failure during containerised testing illustrates this approach. A completed model response reused evidence IDs across two collections, violating an application-level uniqueness validator. Correlated, content-free diagnostics isolated the constraint. The trusted extraction prompt was revised to make global uniqueness explicit, regression tests were added, and the full authenticated container workflow passed again. The schema was not weakened and no speculative retry layer was added. The cause of earlier conversation-route 502s remains unknown because the original logs did not capture diagnostic categories.
+Containerised testing exposed an ingestion response that reused evidence IDs across two collections and failed an application-level uniqueness validator. Correlated, content-free diagnostics isolated the constraint. The extraction instructions were clarified, regression tests were added, and the authenticated container workflow passed afterward. The schema was not weakened and no speculative retry layer was added. The specific causes of earlier conversation-route 502s remain unknown because those requests predated categorized diagnostics.
 
-## Security and engineering standards
+### MVP-first engineering philosophy
 
-- Verify JWT signature, issuer, audience and expiry; resolve workspace ownership from authenticated claims.
-- Enforce owner-scoped database queries and private storage operations, with least-privilege runtime database grants and supplementary RLS policies. The backend role's RLS policy is not a substitute for owner filtering.
-- Use short-lived presigned previews, bounded uploads, non-root production images and separate operator-run migrations. Keep database and provider credentials on the backend.
-- Use short database transactions, row locks and processing leases. Do not hold transactions open during external model or storage calls. Turn idempotency and immutable source snapshots protect against retries and stale updates.
-- Keep thin API routes, typed services and explicit transaction boundaries rather than introducing a generic repository or Unit of Work framework.
-- Enforce Python type annotations, Ruff formatting and linting, Pyright, strict TypeScript and ESLint. Pin dependencies through lockfiles; run credential-free backend quality gates in CI and opt in to provider-backed tests.
+I designed the current architecture as a strong starting point for an MVP, not as a fully optimized production system. I follow KISS and YAGNI by using mature provider capabilities, prioritizing an end-to-end workflow, usable interactions, evidence quality, and reliability, and avoiding infrastructure whose need has not been measured. The synthetic evaluation and persisted request metadata establish initial quality, token, cache, and latency observations. Future complexity should respond to demonstrated workload requirements.
 
-The detailed engineering instructions are in [AGENTS.md](AGENTS.md). These safeguards reduce risk; they do not constitute a security certification or a formal penetration test.
+Possible next steps include model comparisons, adaptive document preprocessing, semantic retrieval, asynchronous document processing, and additional caching strategies. They remain options to measure and evaluate, not commitments to add without a demonstrated need.
+
+## Engineering standards
+
+### Standards followed
+
+- **Principles:** I use KISS and YAGNI to limit complexity, and apply DRY and SOLID when they make code easier to understand. I prefer typed, explicit implementations and meaningful module boundaries over patterns applied mechanically.
+- **Python and backend:** Python 3.12 code follows PEP 8, PEP 484/526 annotations, and PEP 257 docstrings using Google style. Ruff checks and formats the backend; Pyright checks handwritten application modules. FastAPI routes handle HTTP boundaries while focused services own business rules, ownership checks, provider calls, and SQLAlchemy queries. Pydantic validates API and model-output boundaries. The app creates process-scoped resources at lifespan startup, gives each request its own async session, and uses short, explicit transactions.
+- **Frontend:** Strict TypeScript, ESLint, reusable UI components, responsive desktop and mobile layouts, and a typed adapter boundary keep presentation, fixtures, and transport concerns separate. Keyboard paths and focus restoration are covered by Playwright checks; a comprehensive assistive-technology audit remains incomplete.
+- **Reliability and security:** Client turn IDs make retried submissions idempotent. Database uniqueness constraints, row locks, processing-attempt IDs, and expiring leases protect concurrent work. Uploads, selected sources, context, outputs, provider timeouts, and retries are bounded. Errors are translated to safe categories. The backend validates JWT signatures, issuer, audience, and expiry; filters every resource by verified ownership; uses a least-privilege database role; and stores files privately with short-lived signed previews. Logs omit credentials, prompts, SQL values, and document contents. Secrets stay server-side.
+- **Testing and delivery:** Critical behavior has focused pytest and Playwright regression coverage. Routine tests use synthetic documents and mocked providers; authenticated provider tests are opt-in. A six-case synthetic AI evaluation, version-controlled Alembic migrations, `uv.lock` and `pnpm-lock.yaml`, and GitHub Actions backend quality gates support repeatable changes. Pull-request review findings are checked against code before acting on them. Docker images run as non-root and Compose health checks verify HTTP service availability, not external provider or schema readiness.
+- **Project notices:** Original project files use copyright and SPDX declarations. The root license is preserved, and bundled dependency and asset attributions are recorded in `THIRD_PARTY_NOTICES.md`.
+
+The repository's [AGENTS.md](AGENTS.md) makes these standards persistent for coding agents. Its scope rules, dependency restrictions, security requirements, test expectations, and definition of done also require human approval for material architectural changes and commits. These controls guide development; they are not a security certification.
+
+### Deliberately deferred practices
+
+Some items below are choices to keep the current implementation small. Others are incomplete verification or production-readiness work, not standards waived for an MVP.
+
+| Area | Current status and reason | When to revisit |
+| --- | --- | --- |
+| Generic repositories, Unit of Work, ORM wrappers, extra dependency injection, full Clean Architecture or hexagonal layering | Not adopted. Focused services, explicit SQLAlchemy queries, and existing module boundaries cover the current workflows without another abstraction layer. | Revisit only if domain rules, multiple adapters, or collaboration needs become difficult to handle in the current boundaries. |
+| Microservices and Kubernetes | Not adopted. The API is a modular monolith, and Compose is sufficient for local packaging. | Consider independent services or orchestration if separate scaling, deployment, or operational boundaries are demonstrated by workload. |
+| Redis and distributed caching | Not adopted. Persisted evidence avoids repeated PDF extraction. Provider-managed prompt caching is opportunistic and does not affect correctness; see [Document reuse and caching](#document-reuse-and-caching). | Consider application caching only after profiling identifies repeated work and cache invalidation and privacy rules are clear. |
+| Dedicated workers and message queues | Not adopted. Current ingestion runs through the API with bounded work and processing leases. | Revisit if ingestion duration, request timeouts, or measured concurrency make asynchronous job processing necessary. |
+| Comprehensive production load and stress testing | Not completed. Existing concurrency tests and live checks cover specific behavior, not production-scale throughput or capacity. | Run against production-like infrastructure before public rollout or setting service-level objectives. |
+| Distributed tracing and production monitoring infrastructure | Not implemented. The app has sanitized request-correlated logs, health checks, and persisted usage metadata, but no deployed trace or alerting platform. | Add when operating a hosted service that needs incident response, SLOs, and cross-service diagnosis. |
+| Formal penetration test | Not completed. Auth, ownership, storage, secrets, and logging controls have focused tests and review, which do not replace independent security testing. | Complete before handling broad public traffic or making production security claims. |
+| Comprehensive screen-reader and accessibility audit | Not completed. Responsive rendering, keyboard interaction, and focus restoration received focused checks, but no full screen-reader audit was run. | Test with assistive technologies before broad public release. |
+| Large comparative LLM benchmark | Not performed. The six-case synthetic evaluation is a baseline, not an exhaustive comparison across models or user documents. | Run a representative, repeated evaluation before claiming model superiority or changing the production model. |
+
+Other user-facing and production gaps are summarized under [Limitations and next steps](#limitations-and-next-steps) and in the [proposed productionisation plan](#productionisation).
 
 ## Verification
 
@@ -176,7 +248,7 @@ Release milestone results reported on 30 November 2026:
 | Live PostgreSQL concurrency checks | 7 passed in an earlier dedicated run |
 | Authenticated browser E2E against rebuilt Compose containers | 3/3 passed at commit `0383dc9` |
 | GitHub Actions backend quality | Passed |
-| CodeRabbit inline review threads on PR #2 | All five resolved |
+| CodeRabbit review on PR #2 | Actionable findings independently checked and addressed; applicable threads resolved |
 | Synthetic AI evaluation | 6/6 deterministic checks and 6/6 rubric assessments in one documented run |
 
 The [evaluation report](docs/evaluation.md) records predefined expected outcomes, full synthetic outputs, citation checks and a semantic rubric. The six cases cover strong fit, partial alignment, a missing mandatory requirement, multi-role comparison, a PDF prompt-injection attempt and interview preparation after source deselection.
@@ -230,24 +302,62 @@ flowchart LR
 | Security and privacy | Enforce HTTPS, restricted network access, IAM, encryption, secret rotation, retention policies and deletion workflows. Support version-aware deletion before enabling S3 versioning. Review model-provider data retention and regional requirements. |
 | Observability and cost | Centralize sanitized logs, metrics and traces; alert on provider errors and processing latency; track per-user token usage, rate limits and cost. Define SLOs after load and reliability testing. |
 
-## AI-assisted development
+## AI-assisted development methodology
 
-The development process was AI-assisted, not an unattended one-shot generation. The project started with product requirements and an approved UI direction, then moved through a mock workspace, real backend integration, live verification and container packaging.
+I used AI as a reasoning and implementation aid throughout the project, not as an autonomous decision-maker. ChatGPT supported product exploration, architecture discussions, and technical decision-making. Codex was the primary coding agent for implementation and debugging. Product scope, approved architecture, and acceptance criteria remained under developer control.
 
-Codex was used for implementation and debugging, with repository-specific instructions in `AGENTS.md`. Superpowers supported planning, test-first development and systematic debugging; Ponytail helped keep complexity bounded. UI/UX Pro Max, Hallmark, Impeccable and selected Agency Agents roles supported design and accessibility review. CodeRabbit provided additional pull-request review. Findings were evaluated against the actual code, corrected when valid and verified through tests before merge.
+### Tools and responsibilities
 
-The developer retained responsibility for scope, stack selection, architecture approvals and acceptance criteria. The reproducible workflow is to inspect first, approve material changes, implement small slices, run relevant checks, review the diff and record actual limitations. Secrets and personal documents are excluded from fixtures and review artifacts. See the [development log](docs/development-log.md) for milestone-level decisions and checks.
+| Tool | Recorded use |
+| --- | --- |
+| ChatGPT | Product exploration, architectural discussion, and technical decision support. |
+| Codex | Primary repository implementation and debugging agent, constrained by `AGENTS.md`. |
+| Superpowers | Planning, test-first implementation for focused changes, systematic debugging, and verification workflows. |
+| Ponytail | Simplicity and complexity review, keeping changes aligned with the smallest complete solution. |
+| Agency Agents | Frontend Developer implementation, Backend Architect review, and UI Designer and Accessibility Auditor reviews are recorded in the development log. |
+| UI/UX Pro Max, Hallmark, Impeccable | Design and interface-review guidance. Hallmark's static checks ran, but its renderer lacked local `puppeteer-core`; an Impeccable screenshot attempt could not connect to Chromium, so Playwright supplied rendered checks. The log also records when an Impeccable helper or remote catalogue was unavailable. |
+| CodeRabbit | Pull-request feedback on PR #2. Findings were independently checked against the implementation, actionable corrections were made, and applicable review threads were resolved. The development log notes that the local CodeRabbit integration was unavailable, so no separate CLI review cycle was run. |
 
-<!-- Developer review before submission: replace or expand this section with your own account of specific decisions, what you rejected, and how you verified AI-generated code. Do not imply human review or skill usage beyond what actually happened. -->
+### Repository-specific agent guidance
+
+`AGENTS.md` records the approved architecture boundaries, coding standards, security requirements, dependency rules, test expectations, scope guardrails, and definition of done. It directs agents to keep routes thin, preserve ownership and transaction guarantees, avoid speculative frameworks, and verify changes before reporting them. It also requires developer approval for material architectural changes and commits. These instructions gave AI tools consistent constraints and reduced speculative complexity; they did not replace developer judgment.
+
+### Development workflow
+
+1. Establish product requirements and acceptance criteria.
+2. Discuss alternatives and approve material architecture decisions.
+3. Validate the interaction model in an approved synthetic-data mock.
+4. Break implementation into small, reviewable milestones.
+5. Use Codex and other tools for focused implementation and debugging.
+6. Review generated changes and run the relevant tests and quality gates.
+7. Independently verify actionable pull-request findings and address valid issues.
+8. Validate live provider integration and containerized execution where required.
+9. Record decisions, actual results, and remaining limitations.
+10. Keep commits and releases subject to explicit developer approval.
+
+### Examples of developer judgment
+
+| Example | Decision and lesson |
+| --- | --- |
+| Per-turn source snapshots | I replaced conversation-level source locking with immutable source-version associations on each turn. This lets users change selected job descriptions while preserving the evidence and citations behind earlier answers. |
+| Thin routes and focused services | Backend routes were kept at the HTTP boundary while source lifecycle, ownership, transactions, and provider orchestration live in service functions. I retained direct SQLAlchemy queries instead of adding repository, Unit of Work, or ORM wrapper layers. |
+| Windows psycopg compatibility | Investigation traced the failure to psycopg async use with Windows' default Proactor loop. I kept asynchronous runtime database access, moved Alembic to SQLAlchemy's synchronous migration path, and documented Uvicorn reload mode to select a compatible Windows loop. |
+| Duplicate model evidence IDs | Pydantic validation correctly rejected evidence IDs reused across collections. I added safe fixed diagnostic categories and clarified trusted extraction instructions, then ran regression and authenticated container tests. The schema and grounding rules stayed intact. |
+| CodeRabbit findings | I treated review comments as input to verify, not instructions to follow blindly. Findings were checked against current code; valid issues were fixed and tested, while unrelated suggestions did not expand scope. |
+
+These cases reinforced that generated recommendations need to fit the approved requirements, implementation boundaries, and tests. I did not accept AI output or review comments automatically.
+
+### Responsible use and limits
+
+Generated changes were reviewed through relevant diffs, tests, quality gates, and review feedback. This does not claim that every generated line received an independent manual audit. Synthetic fixtures are used for routine tests, and logs exclude credentials and document contents. I do not treat unverified model suggestions, invented metrics, or unrun checks as evidence. See the [development log](docs/development-log.md) for milestone-level decisions and actual tool use.
 
 ## Limitations and next steps
 
-- Evaluate more diverse resumes, longer postings, scanned PDFs and adversarial documents across repeated runs; compare model accuracy, latency and cost before selecting alternatives.
+- The synthetic evaluation set is small. Accuracy and grounding across more diverse resumes, longer postings, scanned PDFs, and repeated adversarial cases remain unverified.
 - Introduce OCR and adaptive text/vision processing if document-quality measurements justify them. Image-only evidence is not independently text-verified today.
 - Strengthen model-output reliability and semantic evaluation. Strict validation detects invalid responses but cannot guarantee that every future response is valid or semantically supported.
 - Add account onboarding/recovery, complete production privacy and deletion policies, per-user quotas, and operational monitoring before broad public access. Document deletion does not automatically erase personal information in historical answers.
 - Evaluate SSE streaming, asynchronous processing, semantic or hybrid retrieval, and provider abstractions when user feedback or workload requirements justify their complexity.
-- Run load testing, accessibility testing with assistive technology, security review and disaster-recovery exercises before production adoption.
 
 ## License
 
