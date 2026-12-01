@@ -54,6 +54,12 @@ The goal is not to generate a resume match percentage. It is to make the reasoni
 - Change selected documents between turns without changing historical source-version references.
 - Sign in to a private workspace with persistent sources and conversations in live mode.
 
+## Product demo
+
+A short walkthrough of CareerLensAI in live mode.
+
+[demo.webm](https://github.com/user-attachments/assets/b874a452-d164-4e9e-8f05-a1c2df08a9e8)
+
 ## Product and design philosophy
 
 CareerLensAI adopts a source-centric conversational interface designed to make career intelligence transparent, contextual and evidence-driven. The workspace allows users to control which documents inform each response and inspect the supporting evidence behind an assessment.
